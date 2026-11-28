@@ -15,8 +15,8 @@
 
 <p align="center">
   <a href="https://gwilliams-lab.github.io/lysn/">Website</a> ·
-  <a href="#about">About</a> ·
-  <a href="#initial-setup">Setup</a> ·
+  <a href="#About">About</a> ·
+  <a href="#Setup">Setup</a> ·
   <a href="TRANSCRIPTION.md">Transcription</a> ·
   <a href="USAGE.md">Usage</a> ·
   <a href="ADVANCED.md">Advanced</a> ·
