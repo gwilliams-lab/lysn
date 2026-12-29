@@ -15,8 +15,8 @@
 
 <p align="center">
   <a href="https://gwilliams-lab.github.io/lysn/">Website</a> ·
-  <a href="#about">About</a> ·
-  <a href="#initial-setup">Setup</a> ·
+  <a href="#About">About</a> ·
+  <a href="#Setup">Setup</a> ·
   <a href="TRANSCRIPTION.md">Transcription</a> ·
   <a href="USAGE.md">Usage</a> ·
   <a href="ADVANCED.md">Advanced</a> ·
@@ -77,7 +77,7 @@ Requirements:
 https://github.com/user-attachments/assets/cd1a1024-f75e-4e82-831d-2d5e86317f5b -->
 
 Setup:
-- From the `annotation-tool/` directory, run:
+- From the `lysn/` directory, run:
   ```bash
   bash setup.sh
   ```
@@ -141,7 +141,7 @@ lysn is designed to run **locally in development mode** (`npm run dev`). A stati
 <!-- ## File structure
 
 ```
-annotation-tool/
+lysn/
 ├── README.md
 ├── USAGE.md
 ├── TRANSCRIPTION.md
