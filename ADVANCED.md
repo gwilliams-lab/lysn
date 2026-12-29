@@ -101,7 +101,9 @@ The server loads the alignment model once (~15 s startup), then handles each req
 1. Click **MFA** — if multiple words overlap the selection you'll be asked to pick one word to align, or align all of them together
 2. When the job completes, phone boundaries are merged into the PHN tier
 
-Up to 4 alignment jobs can be queued at once. A dropdown badge on the button shows queue status. If a word is out-of-vocabulary, the server automatically substitutes the closest dictionary match and shows an orange warning toast.
+The queue opens when you submit a job. The number beside **MFA** counts running and pending jobs, up to four at a time.
+
+If a word is out of vocabulary, the server automatically substitutes the closest dictionary match and shows an orange warning.
 
 **Common errors:**
 

@@ -20,7 +20,7 @@ npm run build      # production output → dist/
 
 To generate an initial TextGrid before opening the viewer, run `bash asr/run_whisper.sh /path/to/audio.wav` (or `run_parakeet.sh` on Linux/CUDA). See the root `TRANSCRIPTION.md` for the full ASR workflow.
 
-On startup, the dev server lists WAV, MP3, and TextGrid files directly inside `public/`. With one recording and at most one TextGrid, the editor opens them automatically. With multiple choices it shows the [file picker](#file-picker-filepicker-component). With no recordings it offers **Load Audio**.
+On startup, `listPublicFiles()` queries the dev server for WAV, MP3, and TextGrid files directly inside `public/`. With one recording and at most one TextGrid, the editor opens them automatically. With multiple choices it shows the [file picker](#file-picker-filepicker-component). With no recordings it offers **Load Audio**.
 
 Use **More ⋮ → Load Audio** or **More ⋮ → Load TextGrid** to switch files. See [Audio loading and MP3 conversion](#audio-loading-and-mp3-conversion) for the shared loading path. Restart `npm run dev` after changing `vite.config.js` because the watcher ignores it.
 
@@ -833,9 +833,10 @@ const [mfaWarning, setMfaWarning] = useState(null);  // OOV substitution warning
 ```
 
 - Max 4 items in queue (pending + running combined). Attempting to add a 5th shows an error toast.
-- `enqueueRunMfa(targetWords, sel)` adds a job and calls `processNextMfaJob()`.
+- `enqueueRunMfa(targetWords, sel)` adds a job, opens the queue with `setToolbarMenu('mfa')`, and schedules `processNextMfaJob()`.
 - `processNextMfaJob()` picks the next `'pending'` job, marks it `'running'`, runs it, then recursively calls itself.
-- The MFA button label shows `⟳ <word> <t0>–<t1>s` when a job is active. A badge shows queue depth with a dropdown listing all pending/running/errored jobs.
+- The MFA button shows `⟳ <word> <t0>–<t1>s` while a job runs. The adjacent button counts pending and running jobs. It shows **⚠▾** when only failed jobs remain so users can reopen the list and remove them.
+- When the queue empties, `updateQueue` clears `toolbarMenu` only if it still equals `'mfa'`, preserving any other open menu.
 - Errors appear as a red fixed pill (bottom-right, max 380px wide).
 - OOV substitution warnings appear as an orange fixed pill above the error pill via the theme-aware `.toast.toast--warn` CSS classes.
 
@@ -1474,10 +1475,14 @@ The toolbar now has one formatting context instead of three columns. On wide scr
 
 `.toolbar-divider` — a plain 1px `var(--border-ui2)` vertical rule, 28px tall, visually separating sub-clusters within the center and right groups.
 
-`MoreMenu` opens under the **More ⋮** button and uses the same `.ctx-menu` styling as the tier and spectrogram menus. It contains five controls.
+`toolbarMenu` tracks the active menu (`'shortcuts'`, `'export'`, `'more'`, `'mfa'`, or `null`). **Scores** uses `showDashboard` independently. Keep the button and menu together under `toolbarMenuRef` so `useOutsideDismiss` doesn't close the menu on `pointerdown` and let `click` reopen it.
+
+#### More menu
+
+`MoreMenu` uses `.ctx-menu` styling and sits directly below **More ⋮**. It contains five controls.
 
 - **⟲ Loop selection** — now a checkbox row instead of a toggle button; the `L` keyboard shortcut and `loopMode`/`loopModeRef` state are unchanged, only the UI entry point moved. `L` always toggled `loopModeRef`/`loopMode` regardless of whether the menu was open — but with Loop's only visual indicator now living inside a menu that's closed by default, there was no way to *see* that the shortcut had worked without opening it (reported 2026-08-18 as "L only seems to work when More is clicked"). Fixed by mirroring `loopMode` onto the **More** button itself: `className={`btn${loopMode ? ' active' : ''}`}`, plus a `title` that reflects the state. Same pattern as the old standalone Loop button's `.active` class before it moved into this menu.
-- **+ Add tier** — opens `TierNamePopover` inline inside the menu item; that wrapper's own `onClick` calls `e.stopPropagation()` so clicking the popover's input/button doesn't bubble up to the row and immediately re-close the menu item.
+- **+ Add tier** — `MoreMenu` owns `showTierManager` so the form resets on unmount. `TierNamePopover`'s wrapper stops clicks from toggling the parent row.
 - **Load TextGrid** — same `handleTGFile` file input as before, just relocated.
 - **Load Audio** — the file input uses `AUDIO_ACCEPT` from `audioFiles.js`. `handleAudioFile` passes a WAV or MP3 `File` to `openAudio`.
 - **Switch theme** — a single static row (icon + label no longer conditional on `theme`; the `theme` prop was dropped from `MoreMenu` since nothing else used it).
@@ -1531,7 +1536,7 @@ useEffect(() => {
 }, [theme, redraw]);
 ```
 
-Unlike `showDashboard`/`mfaQueueOpen` (still UI-only, no ref), `theme` **is** read inside `draw`* functions now (see below), so it needs `themeRef` like any other hot-path value — and the effect calls `redraw()` on every toggle so the four affected canvases repaint immediately rather than waiting for the next incidental redraw. The toggle button is the last child of `.toolbar` (a plain `.btn`, 🌙/☀), so it inherits the toolbar-height-normalization rules above for free.
+**More ⋮ → Switch theme** toggles `theme` and closes the menu. Canvas drawing functions read `themeRef.current`, so the effect updates the ref and calls `redraw()` to repaint immediately.
 
 **Light-mode plot background/text exception**: `drawWave`, `drawTier`, `drawMinimap`, `drawScrollbar`, and `drawRuler` each branch a small number of `fillStyle` values on `themeRef.current === 'light'`:
 
@@ -1640,6 +1645,8 @@ This must stay in `index.html`, not move into a React effect — React can't run
 ## File Picker (`FilePicker` component)
 
 With at least one recording, `FilePicker` appears when there are multiple recordings or multiple TextGrids. It lists original WAV and MP3 filenames together. The TextGrid dropdown includes a **— none —** option.
+
+`listPublicFiles()` in `audioFiles.js` accepts the current `{ audioFiles, tgs }` response and the older `{ wavs, tgs }` format for startup and overwrite checks. A server left running across a branch switch may still list only WAVs or lack `/api/public-file`. Restart `npm run dev` and reload if recordings are missing or fail to open.
 
 ```jsx
 <FilePicker audioFiles={filePicker.audioFiles} tgs={filePicker.tgs} onSelect={openAudio} />

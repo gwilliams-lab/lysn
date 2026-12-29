@@ -136,7 +136,7 @@ Windows isn't supported directly since `setup.sh` is a bash script — use WSL (
 
 ### Running the editor locally
 
-Use **`npm run dev`** for the startup file picker, [MP3 conversion cache](ADVANCED.md#mp3-conversion-and-storage), enhanced spectrograms, formants, pitch, and saving TextGrids directly to `public/`. [In-browser MFA re-alignment](ADVANCED.md#in-browser-mfa-re-alignment) also needs the separate MFA server.
+Run **`npm run dev`** from `frontend-reactjs/` for the [startup file picker](USAGE.md#opening-a-recording), [MP3 conversion cache](ADVANCED.md#mp3-conversion-and-storage), enhanced spectrograms, formants, pitch, and saving TextGrids directly to `public/`. [In-browser MFA re-alignment](ADVANCED.md#in-browser-mfa-re-alignment) also needs the separate MFA server.
 
 In a static build (`npm run build`), you can still open a WAV or MP3 with **More ⋮ → Load Audio**, edit annotations, and download them with **Export**.
 

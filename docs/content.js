@@ -137,7 +137,7 @@ window.LYSN = {
       {
         question: 'Do I need a transcript, or can I start with audio alone?',
         answers: [
-          'You can start with a WAV or MP3 recording and create annotations in the editor. Open an MP3 directly and lysn will convert it to WAV on your computer, keeping the original file intact.',
+          'You can start with audio alone. If the editor asks you to select files, choose <strong>— none —</strong> for the TextGrid. The editor accepts WAV and MP3 recordings and converts MP3s to WAV locally, keeping the original intact.',
           'To generate an initial TextGrid automatically, follow the <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md" target="_blank" rel="noopener">transcription guide</a>. If you already have a checked transcript, you can <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md#using-a-reference-transcript" target="_blank" rel="noopener">use it to correct the automatic transcript</a> before alignment.',
         ],
       },
@@ -157,7 +157,7 @@ window.LYSN = {
       {
         question: 'Can I import existing TextGrids and continue editing them?',
         answers: [
-          'Yes. Open the recording first, then choose <code>More ⋮ → Load TextGrid</code> to continue editing. You can also <a href="https://github.com/gwilliams-lab/lysn/blob/main/USAGE.md#opening-a-recording" target="_blank" rel="noopener">open both files together at startup</a>.',
+          'Yes. Open the matching audio file and choose <strong>More ⋮ → Load TextGrid</strong> to continue editing. Place both files in <code>frontend-reactjs/public/</code> to <a href="https://github.com/gwilliams-lab/lysn/blob/main/USAGE.md#opening-a-recording" target="_blank" rel="noopener">open both files together at startup</a>.',
         ],
       },
     ],

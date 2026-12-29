@@ -582,6 +582,20 @@ function viewAroundTime(t, span, dur) {
 }
 
 
+// Put the ref around both the trigger and its popover so a second click toggles once.
+function useOutsideDismiss(open, onClose) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) onClose();
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    return () => document.removeEventListener('pointerdown', dismiss, true);
+  }, [open, onClose]);
+  return ref;
+}
+
 function ExportPopover({ defaultName, customTiers, onExport, onClose }) {
   const [name, setName] = useState(defaultName);
   const [mode, setMode] = useState('full'); // 'praat' | 'full'
@@ -689,31 +703,28 @@ function TierNamePopover({ onAdd, onClose }) {
 function MoreMenu({
   onClose,
   loopMode, onToggleLoop,
-  showTierManager, onOpenTierManager, onAddTier, onCloseTierManager,
+  onAddTier,
   onLoadTextGrid, onLoadAudio,
   onToggleTheme,
 }) {
-  const menuRef = useRef(null);
-  useEffect(() => {
-    const dismiss = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) onClose(); };
-    document.addEventListener('mousedown', dismiss);
-    return () => document.removeEventListener('mousedown', dismiss);
-  }, [onClose]);
+  const [showTierManager, setShowTierManager] = useState(false);
+  const closeTierManager = useCallback(() => setShowTierManager(false), []);
+  const tierManagerRef = useOutsideDismiss(showTierManager, closeTierManager);
 
   return (
-    <div ref={menuRef} className="ctx-menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 180 }}>
+    <div className="ctx-menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 180 }}>
       <label className="ctx-menu__item ctx-menu__checkbox-row">
         <input type="checkbox" checked={loopMode} onChange={onToggleLoop} />
         ⟲ Loop selection
       </label>
       <div className="ctx-menu__sep" />
-      <div className="ctx-menu__item" style={{ position: 'relative' }} onClick={onOpenTierManager}>
+      <div ref={tierManagerRef} className="ctx-menu__item" style={{ position: 'relative' }} onClick={() => setShowTierManager(v => !v)}>
         + Add tier
         {showTierManager && (
           // stopPropagation so clicking the popover's own input/button doesn't bubble
           // up to the row's onClick above and immediately re-toggle it closed.
           <div onClick={(e) => e.stopPropagation()}>
-            <TierNamePopover onAdd={onAddTier} onClose={onCloseTierManager} />
+            <TierNamePopover onAdd={name => { onAddTier(name); closeTierManager(); }} onClose={closeTierManager} />
           </div>
         )}
       </div>
@@ -1277,7 +1288,14 @@ export default function App() {
   const labelEditorRef  = useRef(null);  // mirror of labelEditor, readable from native canvas handlers
   const labelInputElRef = useRef(null);  // the live <input> element of the open editor
   const [showDashboard, setShowDashboard] = useState(false);
-  const [showShortcutsPopover, setShowShortcutsPopover] = useState(false);
+  const [toolbarMenu, setToolbarMenu] = useState(null);
+  const closeToolbarMenu = useCallback(() => setToolbarMenu(null), []);
+  const toolbarMenuRef = useOutsideDismiss(toolbarMenu !== null, closeToolbarMenu);
+  const toggleToolbarMenu = name => setToolbarMenu(current => current === name ? null : name);
+  const showShortcutsPopover = toolbarMenu === 'shortcuts';
+  const showExportPopover = toolbarMenu === 'export';
+  const showMoreMenu = toolbarMenu === 'more';
+  const mfaQueueOpen = toolbarMenu === 'mfa';
   // Chrome-only theme (toolbar/panels/popovers). A small set of draw* colors also read
   // themeRef so plot backgrounds/text stay coherent in light mode; see HANDOFF.md.
   const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') || 'dark');
@@ -1287,7 +1305,6 @@ export default function App() {
   const [mfaError, setMfaError]           = useState(null);   // string | null
   const [mfaWarning, setMfaWarning]       = useState(null);   // string | null
   const [mfaWordPicker, setMfaWordPicker] = useState(null);   // { words: WordItem[], sel } | null
-  const [mfaQueueOpen, setMfaQueueOpen]   = useState(false);  // dropdown visible
   const [wordsTierName, setWordsTierName]   = useState('words');  // display/export name of whichever tier plays the Words role
   const [phonesTierName, setPhonesTierName] = useState('phones'); // display/export name of whichever tier plays the Phones role
   const [tierSourceMenu, setTierSourceMenu] = useState(null); // { role: 'words'|'phones', x, y } | null
@@ -1299,10 +1316,7 @@ export default function App() {
   const [customTiers, setCustomTiers]     = useState([]);     // { id, name, visible, items }
   const [wordsVisible, setWordsVisible]   = useState(true);
   const [phonesVisible, setPhonesVisible] = useState(true);
-  const [showTierManager, setShowTierManager] = useState(false);
   const [selectedTierIds, setSelectedTierIds] = useState(new Set()); // tier border highlight; also drives re-render on tile (de)selection
-  const [showExportPopover, setShowExportPopover] = useState(false);
-  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [saveState, setSaveState] = useState(null); // null | 'saving' | 'saved' | 'error'
   const [isDirty, setIsDirty]     = useState(false);
   const savedTextGridRef          = useRef(null);   // serialized baseline after load or save
@@ -2564,7 +2578,7 @@ export default function App() {
       savedTextGridRef.current = serializeTextGrid(buffer.duration, [], [], []);
       setIsDirty(false);
       mfaQueueRef.current = []; setMfaQueue([]);
-      setMfaQueueOpen(false);
+      setToolbarMenu(current => current === 'mfa' ? null : current);
       setMfaWordPicker(null);
       setMfaError(null);
       setMfaWarning(null);
@@ -2710,8 +2724,8 @@ export default function App() {
     a.href = url; a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-    setShowExportPopover(false);
-  }, []);
+    closeToolbarMenu();
+  }, [closeToolbarMenu]);
 
   // ── Save TextGrid to public/ (dev server only) ───────────────────────
   const saveTextGrid = useCallback(async () => {
@@ -4058,7 +4072,7 @@ export default function App() {
     if (!file) return;
     if (audioBufferRef.current && isDirty &&
         !window.confirm('Opening another recording will discard your unsaved annotations and bookmark changes. Continue?')) return;
-    setShowMoreMenu(false);
+    closeToolbarMenu();
     openAudio(file);
   };
   const handleTGFile    = (e) => {
@@ -4189,6 +4203,7 @@ export default function App() {
   const updateQueue = useCallback((updater) => {
     mfaQueueRef.current = updater(mfaQueueRef.current);
     setMfaQueue([...mfaQueueRef.current]);
+    if (!mfaQueueRef.current.length) setToolbarMenu(current => current === 'mfa' ? null : current);
   }, []);
 
   const processNextMfaJob = useCallback(async () => {
@@ -4271,7 +4286,7 @@ export default function App() {
       error: null,
     };
     updateQueue(q => [...q, job]);
-    setMfaQueueOpen(true);
+    setToolbarMenu('mfa');
     // kick off processing if nothing is running
     setTimeout(() => processNextMfaJob(), 0);
   }, [updateQueue, processNextMfaJob]);
@@ -4530,15 +4545,19 @@ export default function App() {
       <div className="toolbar">
         <div className="toolbar-group toolbar-group--left">
           <div className="logo">
-            <button
-              type="button"
-              className="logo-btn"
-              onClick={() => setShowShortcutsPopover(v => !v)}
-              title="Keyboard shortcuts"
-            >
-              <img className="logo-icon" src={lysnIconSrc(theme)} alt="" />
-              lysn
-            </button>
+            <div ref={showShortcutsPopover ? toolbarMenuRef : null} style={{ display: 'flex' }}>
+              <button
+                type="button"
+                className="logo-btn"
+                onClick={() => toggleToolbarMenu('shortcuts')}
+                aria-expanded={showShortcutsPopover}
+                title="Keyboard shortcuts"
+              >
+                <img className="logo-icon" src={lysnIconSrc(theme)} alt="" />
+                lysn
+              </button>
+              {showShortcutsPopover && <ShortcutsPopover onClose={closeToolbarMenu} />}
+            </div>
             {!editMode && (
               <button
                 type="button"
@@ -4573,9 +4592,6 @@ export default function App() {
               <span className={`save-indicator save-indicator--${saveState}`}>
                 {saveState === 'saving' ? '⟳ Saving…' : saveState === 'saved' ? '✓ Saved' : '✕ Save failed'}
               </span>
-            )}
-            {showShortcutsPopover && (
-              <ShortcutsPopover onClose={() => setShowShortcutsPopover(false)} />
             )}
           </div>
         </div>
@@ -4683,60 +4699,59 @@ export default function App() {
               const pending = mfaQueue.filter(j => j.status === 'pending');
               const busy    = !!running;
               const queueCount = pending.length + (running ? 1 : 0);
+              const hasJobs = mfaQueue.length > 0;
               const label = running
                 ? `⟳ ${running.label} ${running.segT0.toFixed(1)}–${running.segT1.toFixed(1)}s`
                 : 'MFA';
               return (
-                <div style={{ position: 'relative' }}>
-                  <div style={{ display: 'flex' }}>
-                    <button
-                      className={`btn btn-mfa${busy ? ' computing' : ''}`}
-                      onClick={handleRunMfa}
-                      title="Run MFA on current selection"
-                      style={{ borderRadius: queueCount > 0 ? '6px 0 0 6px' : 6, borderRight: queueCount > 0 ? 'none' : undefined, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    >
-                      {label}
-                    </button>
-                    {queueCount > 0 && (
+                <div style={{ display: 'flex' }}>
+                  <button
+                    className={`btn btn-mfa${busy ? ' computing' : ''}`}
+                    onClick={handleRunMfa}
+                    title="Run MFA on current selection"
+                    style={{ borderRadius: hasJobs ? '6px 0 0 6px' : 6, borderRight: hasJobs ? 'none' : undefined, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                  >
+                    {label}
+                  </button>
+                  {hasJobs && (
+                    <div ref={mfaQueueOpen ? toolbarMenuRef : null} style={{ position: 'relative' }}>
                       <button
                         className={`btn btn-mfa${busy ? ' computing' : ''}`}
-                        onClick={() => setMfaQueueOpen(v => !v)}
-                        title="Show MFA queue"
+                        onClick={() => toggleToolbarMenu('mfa')}
+                        aria-expanded={mfaQueueOpen}
+                        title={queueCount ? 'Show MFA queue' : 'Show failed MFA jobs'}
                         style={{ borderRadius: '0 6px 6px 0', padding: '0 8px', borderLeft: '1px solid rgba(var(--mfa-rgb),0.2)' }}
                       >
-                        {queueCount}▾
+                        {queueCount || '⚠'}▾
                       </button>
-                    )}
-                  </div>
-                  {mfaQueueOpen && mfaQueue.length > 0 && (
-                    <div
-                      className="mfa-queue-dropdown"
-                      onMouseLeave={() => setMfaQueueOpen(false)}
-                    >
-                      {mfaQueue.map((job, i) => (
-                        <div key={job.id} style={{
-                          display: 'flex', alignItems: 'center', gap: 8,
-                          padding: '5px 12px',
-                          borderBottom: i < mfaQueue.length - 1 ? '1px solid var(--border)' : 'none',
-                        }}>
-                          <span style={{ fontSize: 11, color: MFA_STATUS_COLOR[job.status] ?? 'var(--text-mute)', flexShrink: 0 }}>
-                            {MFA_STATUS_ICON[job.status] ?? '○'}
-                          </span>
-                          <span style={{ flex: 1, fontSize: 11, color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {job.label}
-                          </span>
-                          <span style={{ fontSize: 10, fontFamily: "'JetBrains Mono',monospace", color: 'var(--text-dark)', flexShrink: 0 }}>
-                            {job.segT0.toFixed(1)}–{job.segT1.toFixed(1)}s
-                          </span>
-                          {(job.status === 'pending' || job.status === 'error') && (
-                            <DismissButton
-                              onClick={() => updateQueue(q => q.filter(j => j.id !== job.id))}
-                              title="Remove"
-                              style={{ color: 'var(--text-dark)', padding: 0, fontSize: 13, flexShrink: 0 }}
-                            />
-                          )}
+                      {mfaQueueOpen && (
+                        <div className="mfa-queue-dropdown">
+                          {mfaQueue.map((job, i) => (
+                            <div key={job.id} style={{
+                              display: 'flex', alignItems: 'center', gap: 8,
+                              padding: '5px 12px',
+                              borderBottom: i < mfaQueue.length - 1 ? '1px solid var(--border)' : 'none',
+                            }}>
+                              <span style={{ fontSize: 11, color: MFA_STATUS_COLOR[job.status] ?? 'var(--text-mute)', flexShrink: 0 }}>
+                                {MFA_STATUS_ICON[job.status] ?? '○'}
+                              </span>
+                              <span style={{ flex: 1, fontSize: 11, color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {job.label}
+                              </span>
+                              <span style={{ fontSize: 10, fontFamily: "'JetBrains Mono',monospace", color: 'var(--text-dark)', flexShrink: 0 }}>
+                                {job.segT0.toFixed(1)}–{job.segT1.toFixed(1)}s
+                              </span>
+                              {(job.status === 'pending' || job.status === 'error') && (
+                                <DismissButton
+                                  onClick={() => updateQueue(q => q.filter(j => j.id !== job.id))}
+                                  title="Remove"
+                                  style={{ color: 'var(--text-dark)', padding: 0, fontSize: 13, flexShrink: 0 }}
+                                />
+                              )}
+                            </div>
+                          ))}
                         </div>
-                      ))}
+                      )}
                     </div>
                   )}
                 </div>
@@ -4748,10 +4763,11 @@ export default function App() {
 
           <div className="toolbar-group">
             {/* ── Export button + filename popover ─────────────────────── */}
-            <div style={{ position: 'relative' }}>
+            <div ref={showExportPopover ? toolbarMenuRef : null} style={{ position: 'relative' }}>
               <button
                 className="btn btn-export"
-                onClick={() => setShowExportPopover(v => !v)}
+                onClick={() => toggleToolbarMenu('export')}
+                aria-expanded={showExportPopover}
                 title="Export TextGrid"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -4766,35 +4782,32 @@ export default function App() {
                   defaultName={tgFileNameRef.current}
                   customTiers={customTiers}
                   onExport={doExportTextGrid}
-                  onClose={() => setShowExportPopover(false)}
+                  onClose={closeToolbarMenu}
                 />
               )}
             </div>
 
             {/* ── Overflow menu: Loop, Add Tier, Load TextGrid, theme toggle ── */}
-            <div style={{ position: 'relative' }}>
+            <div ref={showMoreMenu ? toolbarMenuRef : null} style={{ position: 'relative' }}>
               <button
                 className={`btn${loopMode ? ' active' : ''}`}
-                onClick={() => setShowMoreMenu(v => !v)}
+                onClick={() => toggleToolbarMenu('more')}
                 title={loopMode ? 'More options (Loop is on — L to toggle)' : 'More options'}
                 aria-label="More options"
+                aria-expanded={showMoreMenu}
               >
                 More<span style={{ marginLeft: 5 }}>⋮</span>
               </button>
               {showMoreMenu && (
                 <MoreMenu
-                  onClose={() => setShowMoreMenu(false)}
+                  onClose={closeToolbarMenu}
                   loopMode={loopMode}
                   onToggleLoop={() => { const n = !loopModeRef.current; loopModeRef.current = n; setLoopMode(n); }}
-                  showTierManager={showTierManager}
-                  onOpenTierManager={() => setShowTierManager(v => !v)}
                   onAddTier={(name) => {
                     const newTier = { id: nextId(), name, visible: true, items: [] };
                     customTiersRef.current = [...customTiersRef.current, newTier];
                     setCustomTiers([...customTiersRef.current]);
-                    setShowTierManager(false);
                   }}
-                  onCloseTierManager={() => setShowTierManager(false)}
                   onLoadTextGrid={handleTGFile}
                   onLoadAudio={handleAudioFile}
                   onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}

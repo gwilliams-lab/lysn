@@ -1,12 +1,19 @@
 // Both the public/ picker and Load Audio go through this path. Only decoded
 // WAVs reach the editor, including on the very first load of an MP3.
 export const AUDIO_ACCEPT = '.wav,.mp3,audio/wav,audio/mpeg';
+const AUDIO_FILE = /\.(mp3|wav)$/i;
 
 export async function listPublicFiles() {
   if (!import.meta.env.DEV) return null;
-  const res = await fetch('/api/public-files');
+  const res = await fetch('/api/public-files', { cache: 'no-store' });
   if (!res.ok) throw new Error('Could not list the audio files in public/.');
-  return res.json();
+  // A dev server left running across a branch switch may still return `wavs`.
+  const { audioFiles, wavs, tgs } = await res.json();
+  const names = audioFiles ?? wavs;
+  if (!Array.isArray(names) || !Array.isArray(tgs)) {
+    throw new Error('Unexpected file list. Restart the dev server and reload the page.');
+  }
+  return { audioFiles: names.filter(name => AUDIO_FILE.test(name)), tgs };
 }
 
 export async function fetchPublicFile(name) {
@@ -81,7 +88,7 @@ async function prepareMp3(ctx, bytes, onStatus) {
 export async function prepareAudio(source, overwrite, onStatus) {
   const fromPublic = typeof source === 'string';
   const name = fromPublic ? source : source.name;
-  if (!/\.(mp3|wav)$/i.test(name)) throw new Error('Choose a WAV or MP3 file.');
+  if (!AUDIO_FILE.test(name)) throw new Error('Choose a WAV or MP3 file.');
   const mp3 = /\.mp3$/i.test(name);
   const file = fromPublic ? await fetchPublicFile(name) : source;
   // Keep the playback context lazy until the user presses Play.

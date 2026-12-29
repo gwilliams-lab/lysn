@@ -34,6 +34,8 @@ To open files at startup, place the recording and any matching `.TextGrid` direc
 | Multiple recordings, or one recording and multiple TextGrids | Choose a recording and its TextGrid, or select **— none —** to start without annotations. Click **Open**. |
 | No recordings | Click **Load Audio** to choose a WAV or MP3 from your computer. |
 
+If you expected the picker, check that your files are directly inside `frontend-reactjs/public/`. After switching branches or updating lysn, restart `npm run dev` and reload the page.
+
 To switch recordings, save your edits first. Choose **More ⋮ → Load Audio**, then **More ⋮ → Load TextGrid** if you have annotations for the new recording. Opening another recording clears the current tiers and review bookmark.
 
 When you use **Load Audio** with the local dev server, lysn copies the original recording into `public/` so it appears next time. If a file with that name already exists, lysn asks before replacing it.
@@ -74,7 +76,7 @@ The annotation area shows stacked tiers below the waveform and spectrogram:
 
 - **WRD** — word-level annotations (muted lavender tiles when no confidence score is present; scored words are colored red (low) → yellow → green (high) instead).
 - **PHN** — phoneme-level annotations (muted lavender tiles — phonemes never carry a confidence score). Includes an IPA virtual keyboard when renaming.
-- **Custom tiers** — any additional tiers loaded from the TextGrid, or created with **+ Add tier** in the **More ⋮** toolbar menu.
+- **Custom tiers** — additional tiers loaded from the TextGrid or created with **More ⋮ → + Add tier**. Enter a name and press **Enter** or click **Add**.
 
 Use the **SHOW** checkbox bar at the top of the tier area to hide/show individual tiers. Tiers can be resized by dragging the dividers between them. The **AUTO-PLAY** checkbox (right side of the SHOW bar) makes clicking any tile immediately play its audio without needing to press Play.
 
@@ -135,7 +137,7 @@ There's no persistent hint bar while unlocked. Click the **lysn** logo in the to
 
 ### Exporting
 
-Click **Export** to download the annotations as a file. Two format options:
+Click **Export**, choose a filename and format, then click **Download**.
 
 - **Full export** — includes all tiers (WRD + PHN + custom), confidence scores, edited/validated-word metadata, and the review bookmark; best for reloading into lysn since nothing is lost
 - **Praat compatible** — the same tiers (WRD + PHN + custom), but with confidence-score, edited/validated metadata, and review-bookmark fields omitted so Praat opens the file without warnings
