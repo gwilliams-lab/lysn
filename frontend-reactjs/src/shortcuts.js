@@ -35,6 +35,8 @@ export const SHORTCUTS = [
 export const TILE_EDITING_HINTS = [
   { keys: ['Click'], desc: 'Select one tile exclusively and set the play region to it (replaces any previous multi-selection)' },
   { keys: ['Shift'], suffix: '+click', desc: 'Select an anchored contiguous range in this tier while keeping selections in other tiers' },
+  { keys: ['B'], desc: 'Set the review bookmark to the end of the selected tile, or to the playhead. Also moves forward on its own as you edit tiles.' },
+  { keys: ['Shift+B'], desc: 'Jump to the review bookmark (same as clicking "Reviewed N%" in the toolbar)' },
   { keys: ['Ctrl/Cmd'], suffix: '+click', desc: 'Add or remove that tile from the multi-selection without clearing others or changing the play region' },
   { keys: ['Ctrl/Cmd+Z'], desc: 'Undo' },
   { keys: ['Ctrl/Cmd+Y'], desc: 'Redo' },
@@ -42,7 +44,7 @@ export const TILE_EDITING_HINTS = [
   { keys: ['Ctrl/Cmd+V'], desc: 'Paste the copied tile(s) as new tile(s) anchored at playhead (edit mode only)' },
   { keys: ['Delete'], desc: 'Delete the selected tile(s) (edit mode only)' },
   { keys: ['Double-click'], desc: 'On a tile: rename it (opens the label editor). On empty space: create a new tile there and open the label editor for it.' },
-  { keys: ['Right-click'], desc: 'Open the context menu — rename, merge with next, delete, or mark a word validated' },
+  { keys: ['Right-click'], desc: 'Open the context menu — set the review bookmark to the tile end (or cursor time in empty space), or rename, merge, delete, or validate the tile' },
   { keys: ['Click+Drag'], desc: 'On empty space: set a loop selection region. On a tile edge: resize it. On a tile body: move it (or the whole selected group). Edge/body drags snap to nearby boundaries within 10px.' },
   { keys: ['Click+Alt+Drag'], desc: 'Drag a tile edge or body without snapping to nearby boundaries (Alt can be toggled mid-drag)' },
 ];
