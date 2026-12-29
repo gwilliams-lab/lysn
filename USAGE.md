@@ -10,7 +10,7 @@ How to run lysn and work efficiently while annotating.
 
 ---
 
-Copy your audio and TextGrid into the frontend's `public/` folder:
+Copy your audio file (`.wav`) and its TextGrid, if available, into the frontend's `public/` folder.
 
 ```
 frontend-reactjs/public/audio.wav
@@ -26,11 +26,13 @@ cd frontend-reactjs
 npm run dev
 ```
 
-Open **http://localhost:5173** — the audio and TextGrid load automatically.
+Open **http://localhost:5173**. With one audio file and at most one TextGrid in `public/`, lysn opens them automatically.
 
-**Multiple files:** if `public/` contains more than one `.wav` or `.TextGrid`, a picker modal appears on startup letting you choose which pair to open.
+If there are several audio files or TextGrids, **Select files to load** appears. Choose a recording and its matching TextGrid, or select **— none —** to open the audio alone. Click **Open**.
 
-You can also load files at any time without restarting: click **More ⋮** in the toolbar, then **Load TextGrid** or **Load Wav**, to swap in a new TextGrid or audio file. **Load Wav** works for a wav anywhere on disk, not just files already in `public/`. If the file you pick isn't already there, it's copied in automatically so the enhanced spectrogram works.
+If you expected the picker, check that the files are directly inside `frontend-reactjs/public/` and include at least one `.wav`. Save any edits and reload the page. If the picker still doesn't appear, restart the development server with `npm run dev` and reload.
+
+To switch files during a session, choose **More ⋮ → Load TextGrid** or **More ⋮ → Load Wav**. You can select an audio file from anywhere on disk. The development server copies it into `public/` for the enhanced spectrogram and asks before replacing a file with the same name.
 
 <!-- <video src="https://github.com/user-attachments/assets/642f285d-c20b-4bd4-8114-e0bb2c3ec80d" controls width="100%"></video> -->
 
@@ -68,7 +70,7 @@ The annotation area shows stacked tiers below the waveform and spectrogram:
 
 - **WRD** — word-level annotations (muted lavender tiles when no confidence score is present; scored words are colored red (low) → yellow → green (high) instead).
 - **PHN** — phoneme-level annotations (muted lavender tiles — phonemes never carry a confidence score). Includes an IPA virtual keyboard when renaming.
-- **Custom tiers** — any additional tiers loaded from the TextGrid, or created with **+ Add tier** in the **More ⋮** toolbar menu.
+- **Custom tiers** — additional tiers loaded from the TextGrid or created with **More ⋮ → + Add tier**. Enter a name and press **Enter** or click **Add**.
 
 Use the **SHOW** checkbox bar at the top of the tier area to hide/show individual tiers. Tiers can be resized by dragging the dividers between them. The **AUTO-PLAY** checkbox (right side of the SHOW bar) makes clicking any tile immediately play its audio without needing to press Play.
 
@@ -129,7 +131,7 @@ There's no persistent hint bar while unlocked. Click the **lysn** logo in the to
 
 ### Exporting
 
-Click **Export** to download the annotations as a file. Two format options:
+Click **Export**, choose a filename and format, then click **Download**.
 
 - **Full export** — includes all tiers (WRD + PHN + custom), confidence scores, edited/validated-word metadata, and the review bookmark; best for reloading into lysn since nothing is lost
 - **Praat compatible** — the same tiers (WRD + PHN + custom), but with confidence-score, edited/validated metadata, and review-bookmark fields omitted so Praat opens the file without warnings

@@ -20,11 +20,11 @@ npm run build      # production output → dist/
 
 To generate an initial TextGrid before opening the viewer, run `bash asr/run_whisper.sh /path/to/audio.wav` (or `run_parakeet.sh` on Linux/CUDA). See the root `TRANSCRIPTION.md` for the full ASR workflow.
 
-On startup the app scans `public/` via a Vite dev-server middleware (`/api/public-files`):
+On startup, `listPublicFiles()` reads the contents of `public/` through the Vite dev server. This version recognizes `.wav` files as audio. See [File Picker](#file-picker-filepicker-component) for the response formats and troubleshooting.
 
-- **Exactly one** `.wav` **+ zero or one** `.TextGrid` — auto-loaded immediately; the TextGrid is optional.
-- **Multiple** `.wav` **or** `.TextGrid` **files** — a `FilePicker` modal appears; the user selects which pair to open.
-- **No** `.wav` — a setup error screen is shown.
+- **No supported audio files** — the editor shows the setup screen.
+- **One audio file and zero or one TextGrid** — the editor loads the available files automatically.
+- **Multiple audio files or TextGrids** — with at least one supported audio file available, `FilePicker` lets you select a recording and an optional TextGrid.
 
 Use the Load TextGrid / Load Wav buttons in the toolbar's More menu to load files at any time (drag-and-drop was removed — see [Drag-and-drop removed entirely](#drag-and-drop-removed-entirely-2026-08-25)).
 
@@ -644,7 +644,7 @@ Four dev-only endpoints are registered:
 
 | Endpoint             | Method | Purpose                                                                                                                |
 | -------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `/api/public-files`  | GET    | Lists `*.wav` and `*.TextGrid` files in `public/` for auto-load                                                        |
+| `/api/public-files`  | GET    | Returns `{ wavs, tgs }` for startup and audio file overwrite checks                                                     |
 | `/api/save-textgrid` | POST   | Writes serialized TextGrid to `public/<filename>.TextGrid`                                                             |
 | `/api/compute-dsp`   | POST   | Talks to a persistent `dsp_server.py --serve` worker for spectrogram (linear STFT, mel-warped display axis) + formants |
 | `/api/upload-wav`    | POST   | Writes raw wav bytes (`?filename=…`) into `public/` so non-public wavs get the enhanced spectrogram — see [Loading a wav from outside public/](#loading-a-wav-from-outside-public-2026-08-25) |
@@ -832,9 +832,10 @@ const [mfaWarning, setMfaWarning] = useState(null);  // OOV substitution warning
 ```
 
 - Max 4 items in queue (pending + running combined). Attempting to add a 5th shows an error toast.
-- `enqueueRunMfa(targetWords, sel)` adds a job and calls `processNextMfaJob()`.
+- `enqueueRunMfa(targetWords, sel)` adds a job, opens the queue with `setToolbarMenu('mfa')`, and schedules `processNextMfaJob()`.
 - `processNextMfaJob()` picks the next `'pending'` job, marks it `'running'`, runs it, then recursively calls itself.
-- The MFA button label shows `⟳ <word> <t0>–<t1>s` when a job is active. A badge shows queue depth with a dropdown listing all pending/running/errored jobs.
+- The MFA button shows `⟳ <word> <t0>–<t1>s` while a job runs. The adjacent button counts pending and running jobs. It shows **⚠▾** when only failed jobs remain so users can reopen the list and remove them.
+- When the queue empties, `updateQueue` clears `toolbarMenu` only if it still equals `'mfa'`, preserving any other open menu.
 - Errors appear as a red fixed pill (bottom-right, max 380px wide).
 - OOV substitution warnings appear as an orange fixed pill above the error pill via the theme-aware `.toast.toast--warn` CSS classes.
 
@@ -1473,10 +1474,14 @@ The toolbar now has one formatting context instead of three columns. On wide scr
 
 `.toolbar-divider` — a plain 1px `var(--border-ui2)` vertical rule, 28px tall, visually separating sub-clusters within the center and right groups.
 
-`MoreMenu` **component** (new) — an overflow dropdown anchored under the "More ⋮" button, absolutely positioned (`top: 100%; right: 0`) rather than at a click coordinate like the tier/spectrogram right-click menus, reusing `.ctx-menu`'s visual chrome. Holds five controls that used to be standalone toolbar buttons (or, for Load Wav, didn't exist yet):
+`toolbarMenu` tracks the active menu (`'shortcuts'`, `'export'`, `'more'`, `'mfa'`, or `null`). **Scores** uses `showDashboard` independently. Keep the button and menu together under `toolbarMenuRef` so `useOutsideDismiss` doesn't close the menu on `pointerdown` and let `click` reopen it.
+
+#### More menu
+
+`MoreMenu` uses `.ctx-menu` styling and sits directly below **More ⋮**. It contains five controls.
 
 - **⟲ Loop selection** — now a checkbox row instead of a toggle button; the `L` keyboard shortcut and `loopMode`/`loopModeRef` state are unchanged, only the UI entry point moved. `L` always toggled `loopModeRef`/`loopMode` regardless of whether the menu was open — but with Loop's only visual indicator now living inside a menu that's closed by default, there was no way to *see* that the shortcut had worked without opening it (reported 2026-08-18 as "L only seems to work when More is clicked"). Fixed by mirroring `loopMode` onto the **More** button itself: `className={`btn${loopMode ? ' active' : ''}`}`, plus a `title` that reflects the state. Same pattern as the old standalone Loop button's `.active` class before it moved into this menu.
-- **+ Add tier** — opens `TierNamePopover` inline inside the menu item; that wrapper's own `onClick` calls `e.stopPropagation()` so clicking the popover's input/button doesn't bubble up to the row and immediately re-close the menu item.
+- **+ Add tier** — `MoreMenu` owns `showTierManager` so the form resets on unmount. `TierNamePopover`'s wrapper stops clicks from toggling the parent row.
 - **Load TextGrid** — same `handleTGFile` file input as before, just relocated.
 - **Load Wav** (new) — lets the user swap the loaded audio file without a page reload, via the same hidden-file-input pattern as Load TextGrid (`accept=".wav,audio/wav"`), wired to `handleAudioFile` → `loadWavFile()` (previously `loadAudio()` directly — see [Loading a wav from outside public/](#loading-a-wav-from-outside-public-2026-08-25) below for why that changed). `handleAudioFile` existed already but was dead code — nothing rendered it before this.
 - **Switch theme** — a single static row (icon + label no longer conditional on `theme`; the `theme` prop was dropped from `MoreMenu` since nothing else used it).
@@ -1495,7 +1500,7 @@ Root cause was a real, reported bug: loading a wav via "Load Wav" set `publicWav
 
 - **New endpoint** `/api/upload-wav` (`vite.config.js`) — POST, raw wav bytes as the body (not JSON/base64 — collected as `Buffer` chunks via `req.on('data', chunk => chunks.push(chunk))` then `Buffer.concat`, so binary data survives intact; base64-wrapping a 55MB file would add real overhead for no reason). Filename travels as a query param (`?filename=...`) rather than a JSON field, sanitized via the same `path.basename()` pattern `/api/save-textgrid` already uses against path traversal, and rejects anything not ending in `.wav`.
 - `doLoadWavFile(file)` (`App.jsx`) — POSTs the file's raw bytes (`fetch(url, { method: 'POST', body: file })` — a `File` is a `Blob`, so this streams the actual bytes with no manual serialization) to `/api/upload-wav`, then follows `loadPublicPair`'s own tail exactly: `loadAudio(file)`, set `publicWavFileRef.current = file.name`, immediately fetch the enhanced spectrogram + overview chunk for the starting view. If the upload fails for **any** reason — a production build (this endpoint doesn't exist there at all), a network error, whatever — falls back to plain `loadAudio(file)`: today's non-public-file behavior, playback/waveform still work, the enhanced spectrogram just silently stays unavailable, exactly as before this feature existed.
-- `loadWavFile(file)` (`App.jsx`) — the actual entry point, wired to `handleAudioFile` ("Load Wav"). Checks `/api/public-files` (the same listing the startup scan already uses) for a name collision before uploading; if the file's name already exists in `public/`, shows `WavOverwriteModal` instead of uploading immediately.
+- `loadWavFile(file)` (`App.jsx`) — **Load Wav** calls this via `handleAudioFile`. It uses the same `listPublicFiles()` helper as startup and compares filenames case-insensitively. A match opens `WavOverwriteModal` before upload.
 - `WavOverwriteModal` — mirrors `SaveConfirmModal`'s `.modal-backdrop`/`.modal-card` shell and Cancel/primary-action footer, but **deliberately has no "Don't ask me again" option** (explicit user decision — overwriting an audio file is less routine and more consequential than the TextGrid autosave case, so this always asks, every time, no persisted skip). "Cancel" aborts the load entirely (nothing happens, matching `SaveConfirmModal`'s own Cancel semantics) rather than falling back to a no-upload load — if you want to view a same-named file without touching `public/`, rename it first.
 - **No cleanup of previously-uploaded files.** Loading many different non-`public/` wavs across a session accumulates copies in `public/` — intentionally not addressed here, since automatically deleting files is a destructive action that deserves its own explicit decision, not a silent side effect of a loading-flow fix.
 
@@ -1534,7 +1539,7 @@ useEffect(() => {
 }, [theme, redraw]);
 ```
 
-Unlike `showDashboard`/`mfaQueueOpen` (still UI-only, no ref), `theme` **is** read inside `draw`* functions now (see below), so it needs `themeRef` like any other hot-path value — and the effect calls `redraw()` on every toggle so the four affected canvases repaint immediately rather than waiting for the next incidental redraw. The toggle button is the last child of `.toolbar` (a plain `.btn`, 🌙/☀), so it inherits the toolbar-height-normalization rules above for free.
+**More ⋮ → Switch theme** toggles `theme` and closes the menu. Canvas drawing functions read `themeRef.current`, so the effect updates the ref and calls `redraw()` to repaint immediately.
 
 **Light-mode plot background/text exception**: `drawWave`, `drawTier`, `drawMinimap`, `drawScrollbar`, and `drawRuler` each branch a small number of `fillStyle` values on `themeRef.current === 'light'`:
 
@@ -1642,13 +1647,15 @@ This must stay in `index.html`, not move into a React effect — React can't run
 
 ## File Picker (`FilePicker` component)
 
-When `/api/public-files` returns more than one `.wav` or `.TextGrid`, the app renders `<FilePicker>` instead of auto-loading.
+`listPublicFiles()` in `App.jsx` fetches `/api/public-files` with `cache: 'no-store'`. The current server returns `{ wavs, tgs }`. A server still running from the `mp3friendly` branch may return `{ audioFiles, tgs }` instead. The helper accepts either shape and filters the audio list to `.wav` (case-insensitive) before startup counts files or **Load Wav** checks for an overwrite. MP3s in that response do not appear in this branch's picker.
+
+If the file list is unavailable or malformed, startup skips discovery. A valid list with no supported audio files triggers the setup screen. If the picker is missing after switching branches, restart `npm run dev` in `frontend-reactjs/`, reload, and check the response from `/api/public-files`. Vite ignores changes to `vite.config.js` while watching this project.
 
 ```jsx
 <FilePicker wavs={string[]} tgs={string[]} onSelect={(wav, tg) => void} />
 ```
 
-- Two `<select>` dropdowns — one for wav, one for TextGrid (includes a "— none —" option).
+- Two `<select>` dropdowns let users choose an audio file and a TextGrid. The TextGrid dropdown includes a **— none —** option.
 - On confirm calls `onSelect(wavName, tgName | null)` which calls `loadPublicPair`.
 - `loadPublicPair(wavName, tgName)` — `useCallback` that fetches both files from `public/`, calls `loadTextGrid` + `loadAudio`, and sets `publicWavFileRef`. This is also used by the single-file auto-load path.
   - The `audioFileName` state (it used to show next to the app name in the toolbar logo, e.g. "GSA  audio" for a file named `audio.wav`) was deleted (2026-07-25 dead-code audit) — it had been set on every load but was no longer displayed anywhere since the toolbar span was removed.
