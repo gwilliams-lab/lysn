@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { parseTextGrid } from './parseTextGrid.js';
+import { AUDIO_ACCEPT, fetchPublicFile, listPublicFiles, prepareAudio } from './audioFiles.js';
 import { setupCanvas, fmtTime } from './canvasUtils.js';
 import {
   COLORMAPS, inferno,
@@ -689,7 +690,7 @@ function MoreMenu({
   onClose,
   loopMode, onToggleLoop,
   showTierManager, onOpenTierManager, onAddTier, onCloseTierManager,
-  onLoadTextGrid, onLoadWav,
+  onLoadTextGrid, onLoadAudio,
   onToggleTheme,
 }) {
   const menuRef = useRef(null);
@@ -731,8 +732,8 @@ function MoreMenu({
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
           </svg>
         </span>
-        Load Wav
-        <input type="file" accept=".wav,audio/wav" onChange={onLoadWav} style={{ display: 'none' }} />
+        Load Audio
+        <input type="file" accept={AUDIO_ACCEPT} onChange={onLoadAudio} style={{ display: 'none' }} />
       </label>
       <div className="ctx-menu__sep" />
       <div
@@ -751,8 +752,8 @@ function MoreMenu({
   );
 }
 
-function FilePicker({ wavs, tgs, onSelect }) {
-  const [selWav, setSelWav] = useState(wavs[0]);
+function FilePicker({ audioFiles, tgs, onSelect }) {
+  const [selAudio, setSelAudio] = useState(audioFiles[0]);
   const [selTg,  setSelTg]  = useState(tgs[0] || '');
 
   const labelStyle = { fontSize: 11, color: 'var(--text-soft)', marginBottom: 4 };
@@ -777,9 +778,9 @@ function FilePicker({ wavs, tgs, onSelect }) {
         </div>
 
         <div>
-          <div style={labelStyle}>Audio (.wav)</div>
-          <select value={selWav} onChange={e => setSelWav(e.target.value)} style={selectStyle}>
-            {wavs.map(w => <option key={w} value={w}>{w}</option>)}
+          <div style={labelStyle}>Audio (.wav or .mp3)</div>
+          <select value={selAudio} onChange={e => setSelAudio(e.target.value)} style={selectStyle}>
+            {audioFiles.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         </div>
 
@@ -792,7 +793,7 @@ function FilePicker({ wavs, tgs, onSelect }) {
         </div>
 
         <button
-          onClick={() => onSelect(selWav, selTg || null)}
+          onClick={() => onSelect(selAudio, selTg || null)}
           style={{
             marginTop: 4, padding: '8px 0', borderRadius: 7,
             background: 'var(--accent)', border: 'none', color: '#fff',
@@ -836,12 +837,8 @@ function SaveConfirmModal({ filename, onConfirm, onCancel }) {
   );
 }
 
-// Confirms before loading a wav (via "Load Wav" or drag-and-drop) overwrites an
-// existing same-named file in public/ — mirrors SaveConfirmModal's shell, but
-// deliberately has no "Don't ask me again" option: overwriting an audio file is a
-// less routine, more consequential action than the TextGrid autosave case, so this
-// always asks (explicit user decision, not an oversight).
-function WavOverwriteModal({ filename, onConfirm, onCancel }) {
+// Always ask before replacing a source recording in public/.
+function AudioOverwriteModal({ filename, onConfirm, onCancel }) {
   return (
     <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <div className="modal-card" style={{ padding: '20px 24px', minWidth: 340, maxWidth: 440, fontFamily: 'Inter,system-ui,sans-serif' }}>
@@ -1294,9 +1291,11 @@ export default function App() {
   const [wordsTierName, setWordsTierName]   = useState('words');  // display/export name of whichever tier plays the Words role
   const [phonesTierName, setPhonesTierName] = useState('phones'); // display/export name of whichever tier plays the Phones role
   const [tierSourceMenu, setTierSourceMenu] = useState(null); // { role: 'words'|'phones', x, y } | null
-  const [setupError, setSetupError]       = useState(null);   // string | null — shown before audio loads
+  const [audioStatus, setAudioStatus]     = useState(null);
+  const [audioNotice, setAudioNotice]     = useState(null);
+  const loadingAudioRef = useRef(false);
   const [memoryWarning, setMemoryWarning] = useState(false);  // shown for audio > 30 min
-  const [filePicker, setFilePicker]       = useState(null);   // { wavs, tgs } | null — shown when multiple files detected
+  const [filePicker, setFilePicker]       = useState(null);   // { audioFiles, tgs } | null
   const [customTiers, setCustomTiers]     = useState([]);     // { id, name, visible, items }
   const [wordsVisible, setWordsVisible]   = useState(true);
   const [phonesVisible, setPhonesVisible] = useState(true);
@@ -1308,7 +1307,7 @@ export default function App() {
   const [isDirty, setIsDirty]     = useState(false);
   const savedTextGridRef          = useRef(null);   // serialized baseline after load or save
   const [showSaveConfirm, setShowSaveConfirm] = useState(false); // first-save-this-session overwrite confirmation
-  const [wavOverwriteConfirm, setWavOverwriteConfirm] = useState(null); // { file } | null — see loadWavFile
+  const [audioOverwrite, setAudioOverwrite] = useState(null); // File awaiting confirmation
   let skipSaveConfirmInit = false;
   try { skipSaveConfirmInit = localStorage.getItem('skipSaveConfirm') === 'true'; } catch (_) {}
   const skipSaveConfirmRef = useRef(skipSaveConfirmInit); // "Don't ask me again" — persisted across sessions
@@ -1376,7 +1375,7 @@ export default function App() {
   const phonesRef        = useRef([]);
   const customTiersRef   = useRef([]);
   const tgFileNameRef    = useRef('annotation');
-  const publicWavFileRef = useRef(null); // filename of the wav in public/ (e.g. "audio.wav")
+  const dspWavRef        = useRef(null); // public WAV name or cache/<id>.wav for converted MP3s
   const customCanvasRefs = useRef({}); // keyed by tier id
   const customTierDivRefs = useRef({}); // keyed by tier id — the .tier div element
   const durationRef      = useRef(70);
@@ -2168,6 +2167,7 @@ export default function App() {
 
     worker.onmessage = ({ data: res }) => {
       worker.terminate();
+      if (baseSpecWorkerRef.current !== worker) return;
       baseSpecWorkerRef.current = null;
       baseSpecCacheRef.current = { canvas: pixelsToCanvas(res), stripT0: 0, stripT1: DUR, stripPw: res.pw };
       drawSpec();
@@ -2186,7 +2186,7 @@ export default function App() {
   // pixels-per-second constant across whatever span is requested. Never needs
   // formants, so always tells the server to skip that (unrelated) computation.
   const fetchEnhancedSpec = useCallback(async (reqT0, reqT1, { manual = false } = {}) => {
-    if (!audioBufferRef.current || !publicWavFileRef.current) return;
+    if (!audioBufferRef.current || !dspWavRef.current) return;
     const myGen = ++specFetchGenRef.current;
     specFetchInFlightRef.current = performance.now();
     if (manual) setSpecComputing(true);
@@ -2199,7 +2199,7 @@ export default function App() {
     const pw = Math.max(1, Math.round(viewPw * (reqT1 - reqT0) / viewSpan));
     try {
       const data = await fetchDsp({
-        wavFile: publicWavFileRef.current,
+        wavFile: dspWavRef.current,
         t0: reqT0, t1: reqT1,
         colormap: colormapNameRef.current,
         pw, ph,
@@ -2209,6 +2209,7 @@ export default function App() {
 
       const { png, pw: spw, ph: sph, stripT0, stripT1 } = data.spec;
       const offscreen = await pngBase64ToOffscreen(png);
+      if (myGen !== specFetchGenRef.current) return;
       spectroCacheRef.current = {
         canvas: offscreen, ph: sph, stripT0, stripT1, stripPw: spw,
         params: { colormap: colormapNameRef.current },
@@ -2217,7 +2218,7 @@ export default function App() {
     } catch (e) {
       console.error('[fetchEnhancedSpec]', e);
     } finally {
-      specFetchInFlightRef.current = null;
+      if (myGen === specFetchGenRef.current) specFetchInFlightRef.current = null;
       if (manual) setSpecComputing(false);
     }
   }, [drawSpec]);
@@ -2233,8 +2234,9 @@ export default function App() {
   // pw is NOT scaled to chunk span (unlike fetchEnhancedSpec) — that's the whole
   // point: bounded payload regardless of how long the chunk/file is.
   const fetchOverviewChunk = useCallback(async (chunkIdx) => {
-    if (!audioBufferRef.current || !publicWavFileRef.current) return;
-    const existing = overviewCacheRef.current.get(chunkIdx);
+    if (!audioBufferRef.current || !dspWavRef.current) return;
+    const cache = overviewCacheRef.current;
+    const existing = cache.get(chunkIdx);
     if (existing) {
       // A `pending` entry marks an in-flight fetch. If it's been pending far longer
       // than a request could plausibly take, its fetch's own catch/finally must have
@@ -2243,14 +2245,14 @@ export default function App() {
       const stalePending = existing.pending && (performance.now() - existing.startedAt > SPEC_INFLIGHT_WATCHDOG_MS);
       if (!stalePending) return; // cached, or a still-plausible in-flight fetch
     }
-    overviewCacheRef.current.set(chunkIdx, { pending: true, startedAt: performance.now() });
+    cache.set(chunkIdx, { pending: true, startedAt: performance.now() });
     const { chunkT0, chunkT1 } = getChunkBounds(chunkIdx, durationRef.current);
     const canvas = specCanvasRef.current;
     const dpr = window.devicePixelRatio || 1;
     const ph = canvas ? Math.round(canvas.offsetHeight * dpr) : 400;
     try {
       const data = await fetchDsp({
-        wavFile: publicWavFileRef.current,
+        wavFile: dspWavRef.current,
         t0: chunkT0, t1: chunkT1,
         colormap: colormapNameRef.current,
         pw: OVERVIEW_PW, ph,
@@ -2259,14 +2261,15 @@ export default function App() {
 
       const { png, pw: spw, ph: sph, stripT0, stripT1 } = data.spec;
       const offscreen = await pngBase64ToOffscreen(png);
-      overviewCacheRef.current.set(chunkIdx, {
+      if (cache !== overviewCacheRef.current) return;
+      cache.set(chunkIdx, {
         canvas: offscreen, ph: sph, stripT0, stripT1, stripPw: spw,
         params: { colormap: colormapNameRef.current },
       });
       drawSpec();
     } catch (e) {
       console.error('[fetchOverviewChunk]', e);
-      overviewCacheRef.current.delete(chunkIdx); // allow a later retry
+      cache.delete(chunkIdx); // allow a later retry
     }
   }, [drawSpec]);
 
@@ -2294,7 +2297,7 @@ export default function App() {
   }, []);
 
   const scheduleSpecPrefetch = useCallback(() => {
-    if (!audioBufferRef.current || !publicWavFileRef.current) return;
+    if (!audioBufferRef.current || !dspWavRef.current) return;
 
     // Auto-prefetch the overview chunk for wherever the view currently is — not just
     // on load/colormap-change/manual-refresh — so long files have real overview
@@ -2345,17 +2348,19 @@ export default function App() {
   // should only ever affect the one track the user clicked). Returns whether it fetched
   // successfully, so callers can bail out on failure without duplicating the try/catch.
   const fetchFormantData = useCallback(async () => {
-    if (!audioBufferRef.current || !publicWavFileRef.current) return false;
+    const buffer = audioBufferRef.current;
+    if (!buffer || !dspWavRef.current) return false;
     setFormantComputing(true);
     const { t0, t1 } = viewRef.current;
     try {
       const data = await fetchDsp({
-        wavFile: publicWavFileRef.current,
+        wavFile: dspWavRef.current,
         t0, t1,
         colormap: colormapNameRef.current,
         kind: 'formants', // server skips spectrogram computation entirely — see below
       }, { signal: AbortSignal.timeout(SPEC_FETCH_TIMEOUT_MS) });
 
+      if (buffer !== audioBufferRef.current) return false;
       formantTrackRef.current = { ...data.formants };
       // data.spec is always null here (kind: 'formants') — the rolling-buffer prefetch
       // already keeps spectroCacheRef populated; overwriting it with this request's
@@ -2366,7 +2371,7 @@ export default function App() {
       console.error('[fetchFormantData]', e);
       return false;
     } finally {
-      setFormantComputing(false);
+      if (buffer === audioBufferRef.current) setFormantComputing(false);
     }
   }, []);
 
@@ -2541,24 +2546,43 @@ export default function App() {
 
   // ── Data loading ──────────────────────────────────────────────────────
 
-  const loadAudio = useCallback(async (file) => {
-    // Decode using a temporary AudioContext so we never create the real one
-    // before a user gesture (which would leave it permanently suspended).
-    const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const buffer = await tmpCtx.decodeAudioData((await file.arrayBuffer()).slice(0));
-    tmpCtx.close();
-
-    // If replacing an existing file, stop playback and clear tiers/undo
+  // Commit only after the new WAV has decoded. Keep the current session
+  // intact if file reading or MP3 conversion fails.
+  const loadAudio = useCallback((buffer) => {
     if (audioBufferRef.current) {
       stopAudio();
+      setPlaying(false);
+      clearSelection();
+      selectionRef.current = null;
+      selectionAnchorRef.current = null;
       wordsRef.current  = []; setWords([]);
       phonesRef.current = []; setPhones([]);
+      customTiersRef.current = []; setCustomTiers([]);
       undoStackRef.current = [];
+      redoStackRef.current = []; setRedoCount(0);
+      tgFileNameRef.current = 'annotation';
+      savedTextGridRef.current = serializeTextGrid(buffer.duration, [], [], []);
+      setIsDirty(false);
+      mfaQueueRef.current = []; setMfaQueue([]);
+      setMfaQueueOpen(false);
+      setMfaWordPicker(null);
+      setMfaError(null);
+      setMfaWarning(null);
+      baseSpecWorkerRef.current?.terminate();
+      baseSpecWorkerRef.current = null;
+      specFetchGenRef.current++;
+      clearTimeout(specPrefetchTimerRef.current);
+      specFetchInFlightRef.current = null;
+      specNeedsSinceRef.current = null;
+      setSpecComputing(false);
+      setFormantComputing(false);
       spectroRef.current = null;
       spectroCacheRef.current = { canvas: null };
       baseSpecCacheRef.current = { canvas: null };
       overviewCacheRef.current = new Map();
       formantTrackRef.current = null;
+      formantVisibleRef.current = { f0: false, f1: false, f2: false, f3: false };
+      setFormantVisible(formantVisibleRef.current);
       // Y-zoom is relative to this file's own peak — a new file shouldn't inherit the
       // previous file's manual multiplier.
       yZoomRef.current = 1;
@@ -2570,12 +2594,7 @@ export default function App() {
       phonesTierNameRef.current = 'phones'; setPhonesTierName('phones');
       // Review bookmark belongs to the tiers just cleared above.
       progressRef.current = null; setProgress(null);
-      // This ref must only ever point at the wav actually backing the current
-      // AudioBuffer. loadPublicPair re-sets it right after this call resolves (for the
-      // public/ auto-load path); for any other source (drag-and-drop, or the More menu's
-      // Load Wav) it must stay null so calcSpecForView/calcFormantForView's guard clauses
-      // correctly no-op instead of sending DSP requests against a stale filename.
-      publicWavFileRef.current = null;
+      setResumeToast(null);
       // "Don't ask me again" for the save-overwrite confirm is scoped to the file it
       // was dismissed for, not a permanent global skip — otherwise dismissing it once
       // on file A would silently skip the warning forever on every other file loaded
@@ -2584,11 +2603,12 @@ export default function App() {
       try { localStorage.removeItem('skipSaveConfirm'); } catch (_) {}
     }
 
+    // Re-enable DSP only after the optional TextGrid has set the initial view.
+    dspWavRef.current = null;
     audioBufferRef.current = buffer;
     durationRef.current = buffer.duration;
     setDuration(buffer.duration);
-    // Open at the review bookmark if the TextGrid loaded just before this (loadPublicPair
-    // order) had one; otherwise at the start.
+    // A TextGrid may already be open when the user picks their first recording.
     const bm = progressRef.current;
     if (bm != null && bm <= buffer.duration) {
       viewRef.current = viewAroundTime(bm, 20, buffer.duration);
@@ -2615,12 +2635,10 @@ export default function App() {
     fullPeakRef.current = filePeak;
     redraw();
 
-    if (buffer.duration > 1800) setMemoryWarning(true);
+    setMemoryWarning(buffer.duration > 1800);
 
     setTimeout(() => {
-      spectroCacheRef.current = { canvas: null };
-      baseSpecCacheRef.current = { canvas: null };
-      overviewCacheRef.current = new Map();
+      if (audioBufferRef.current !== buffer) return;
       if (buffer.duration <= 600) {
         spectroRef.current = buildMelSpectrogram(buffer, COLORMAPS[colormapNameRef.current] || inferno);
         calcBaseSpec(buffer);
@@ -2629,10 +2647,11 @@ export default function App() {
         drawSpec();
       }
     }, 50);
-  }, [redraw, stopAudio]);
+  }, [redraw, stopAudio, clearSelection, calcBaseSpec, drawSpec]);
 
   const loadTextGrid = useCallback((text) => {
-    const { duration: dur, tiers, progress: fileProgress } = parseTextGrid(text);
+    const { duration: gridDuration, tiers, progress: fileProgress } = parseTextGrid(text);
+    const dur = audioBufferRef.current?.duration ?? gridDuration;
     const tierLower = Object.fromEntries(Object.entries(tiers).map(([k, v]) => [k.toLowerCase(), v]));
     // Preserve whichever exact-cased tier name loadTextGrid actually matched (e.g. a
     // file might use "Words" or "words") — this is what gets written back out on
@@ -2661,8 +2680,7 @@ export default function App() {
     customTiersRef.current = extraTiers;
     setCustomTiers([...extraTiers]);
 
-    // Review bookmark: restore it and open the view there (loadAudio repeats this jump
-    // when it runs after us, since it resets the view for the new buffer).
+    // Restore the bookmark against the recording's actual playback duration.
     const bm = fileProgress != null ? Math.max(0, Math.min(dur, fileProgress)) : null;
     progressRef.current = bm; setProgress(bm);
     if (bm != null) {
@@ -2730,80 +2748,50 @@ export default function App() {
     setShowSaveConfirm(true);
   }, [saveTextGrid]);
 
-  // ── Load a wav + optional textgrid from public/ by filename ──────────
-  const loadPublicPair = useCallback(async (wavName, tgName) => {
-    if (tgName) {
-      try {
-        tgFileNameRef.current = tgName.replace(/\.TextGrid$/i, '');
-        const res = await fetch(`/${encodeURIComponent(tgName)}`);
-        if (res.ok) loadTextGrid(await res.text());
-      } catch(e) { console.warn('TextGrid load failed:', e); }
-    }
+  // A public filename (startup/picker) or a local File (Load Audio).
+  const openAudio = useCallback(async (source, tgName = null, overwrite = false) => {
+    if (loadingAudioRef.current) return;
+    loadingAudioRef.current = true;
+    setAudioNotice(null);
+    const fromPublic = typeof source === 'string';
+    const name = fromPublic ? source : source.name;
     try {
-      const res = await fetch(`/${encodeURIComponent(wavName)}`);
-      if (!res.ok) throw new Error(res.statusText);
-      await loadAudio(new File([await res.blob()], wavName, { type: 'audio/wav' }));
-      publicWavFileRef.current = wavName;
-      setSetupError(null);
-      // Kick off the enhanced spectrogram immediately for the starting view ± buffer,
-      // plus the overview chunk covering it — publicWavFileRef wasn't set yet during
-      // loadAudio's own spectrogram setup.
-      const { t0, t1 } = viewRef.current;
-      const { bufT0, bufT1 } = computePaddedWindow(t0, t1);
-      fetchEnhancedSpec(bufT0, bufT1);
-      fetchOverviewChunk(getChunkIndex(t0));
-    } catch(e) { console.warn('Audio auto-load failed:', e); }
-  }, [loadAudio, loadTextGrid, computePaddedWindow, fetchEnhancedSpec, fetchOverviewChunk]);
-
-  // Loads a wav picked via "Load Wav" or drag-and-drop as if it had been sitting in
-  // public/ all along. dsp_server.py can only read a real file path — it has no way
-  // to see bytes the browser is holding in memory — so this uploads the file to
-  // /api/upload-wav (a new dev-only endpoint) first, then follows loadPublicPair's own
-  // tail exactly (publicWavFileRef set, enhanced spectrogram fetched immediately for
-  // the starting view). If the upload fails for any reason — a production build,
-  // where this endpoint doesn't exist at all; a network error — falls back to plain
-  // loadAudio: today's non-public-file behavior, where playback/waveform still work
-  // and the enhanced spectrogram just silently stays unavailable.
-  const doLoadWavFile = useCallback(async (file) => {
-    try {
-      const res = await fetch(`/api/upload-wav?filename=${encodeURIComponent(file.name)}`, {
-        method: 'POST',
-        body: file,
-      });
-      if (!res.ok) throw new Error(await res.text());
-      await loadAudio(file);
-      publicWavFileRef.current = file.name;
-      setSetupError(null);
-      const { t0, t1 } = viewRef.current;
-      const { bufT0, bufT1 } = computePaddedWindow(t0, t1);
-      fetchEnhancedSpec(bufT0, bufT1);
-      fetchOverviewChunk(getChunkIndex(t0));
-    } catch (e) {
-      console.warn('[loadWavFile] upload to public/ failed — loading without the enhanced spectrogram:', e);
-      await loadAudio(file);
-    }
-  }, [loadAudio, computePaddedWindow, fetchEnhancedSpec, fetchOverviewChunk]);
-
-  // Entry point for "Load Wav" / drag-and-drop — checks for a public/ name collision
-  // first (via the same /api/public-files listing the startup scan uses) and asks for
-  // confirmation before overwriting (see WavOverwriteModal) rather than silently
-  // replacing a file the user may not realize shares that name.
-  const loadWavFile = useCallback(async (file) => {
-    let collision = false;
-    try {
-      const res = await fetch('/api/public-files');
-      if (res.ok) {
-        const { wavs } = await res.json();
-        collision = wavs.some(w => w.toLowerCase() === file.name.toLowerCase());
+      if (!fromPublic && !overwrite) {
+        const manifest = await listPublicFiles().catch(() => null);
+        if (manifest?.audioFiles.some(f => f.toLowerCase() === name.toLowerCase())) {
+          setAudioOverwrite(source);
+          return;
+        }
       }
-    } catch (_) {
-      // /api/public-files unreachable (e.g. production build) — nothing could be
-      // uploaded either way, so no collision is possible; doLoadWavFile's own
-      // try/catch handles the upload failure gracefully.
+      setAudioStatus('Opening audio…');
+      const { buffer, wavFile, warning } = await prepareAudio(source, overwrite, setAudioStatus);
+      let gridText = null;
+      if (tgName) {
+        const res = await fetchPublicFile(tgName);
+        gridText = await res.text();
+      }
+
+      loadAudio(buffer);
+      if (gridText != null) {
+        tgFileNameRef.current = tgName.replace(/\.TextGrid$/i, '');
+        loadTextGrid(gridText);
+      }
+      setFilePicker(null);
+      if (warning) setAudioNotice({ variant: 'warn', message: warning });
+      dspWavRef.current = wavFile;
+      if (wavFile) {
+        const { t0, t1 } = viewRef.current;
+        const { bufT0, bufT1 } = computePaddedWindow(t0, t1);
+        fetchEnhancedSpec(bufT0, bufT1);
+        fetchOverviewChunk(getChunkIndex(t0));
+      }
+    } catch (err) {
+      setAudioNotice({ variant: 'error', message: 'Could not open ' + name + '. ' + err.message });
+    } finally {
+      loadingAudioRef.current = false;
+      setAudioStatus(null);
     }
-    if (collision) setWavOverwriteConfirm({ file });
-    else doLoadWavFile(file);
-  }, [doLoadWavFile]);
+  }, [loadAudio, loadTextGrid, computePaddedWindow, fetchEnhancedSpec, fetchOverviewChunk]);
 
   // ── Effects ───────────────────────────────────────────────────────────
 
@@ -2817,39 +2805,16 @@ export default function App() {
   }, [theme, redraw]);
 
   useEffect(() => {
-    (async () => {
-      let manifest;
-      try {
-        const res = await fetch('/api/public-files');
-        manifest = res.ok ? await res.json() : null;
-      } catch(_) { manifest = null; }
-
-      if (!manifest) {
-        // Running as a built/static app — skip auto-load silently
-        return;
+    listPublicFiles().then(manifest => {
+      if (!manifest) return;
+      const { audioFiles, tgs } = manifest;
+      if (audioFiles.length === 1 && tgs.length <= 1) {
+        openAudio(audioFiles[0], tgs[0]);
+      } else {
+        setFilePicker(manifest);
       }
-
-      const { wavs, tgs } = manifest;
-
-      if (wavs.length === 0) {
-        setSetupError(
-          'No WAV file found in public/.\n' +
-          'Add at least one .wav and one .TextGrid file to the public/ folder, then reload.'
-        );
-        return;
-      }
-
-      // Multiple files — show picker instead of auto-loading
-      if (wavs.length > 1 || tgs.length > 1) {
-        setFilePicker({ wavs, tgs });
-        return;
-      }
-
-      // Exactly one WAV (and zero or one TextGrid) — auto-load
-      await loadPublicPair(wavs[0], tgs[0] || null);
-    })();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    }).catch(err => setAudioNotice({ variant: 'error', message: err.message }));
+  }, [openAudio]);
 
   useEffect(() => { redraw(); }, [redraw]);
 
@@ -2904,6 +2869,7 @@ export default function App() {
   // Keyboard shortcuts
   useEffect(() => {
     const handler = (e) => {
+      if (loadingAudioRef.current) return;
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
       const DUR = durationRef.current;
       if (e.code === 'Space') {
@@ -4086,7 +4052,15 @@ export default function App() {
   }, []);
   const handleSpecMouseLeave = useCallback(() => setSpecCrosshair(null), []);
 
-  const handleAudioFile = (e) => { if (e.target.files[0]) loadWavFile(e.target.files[0]); };
+  const handleAudioFile = (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (audioBufferRef.current && isDirty &&
+        !window.confirm('Opening another recording will discard your unsaved annotations and bookmark changes. Continue?')) return;
+    setShowMoreMenu(false);
+    openAudio(file);
+  };
   const handleTGFile    = (e) => {
     const f = e.target.files[0]; if (!f) return;
     tgFileNameRef.current = f.name.replace(/\.TextGrid$/i, '');
@@ -4225,8 +4199,8 @@ export default function App() {
 
     updateQueue(q => q.map(j => j.id === next.id ? { ...j, status: 'running' } : j));
 
+    const buf = audioBufferRef.current;
     try {
-      const buf = audioBufferRef.current;
       if (!buf) throw new Error('No audio loaded');
       const sr = buf.sampleRate;
       const { segT0, segT1, targetWords } = next;
@@ -4255,6 +4229,7 @@ export default function App() {
         worker.postMessage({ ch, sr, t0: segT0, t1: segT1, words: transcript, serverUrl: MFA_SERVER }, [ch.buffer]);
       });
 
+      if (buf !== audioBufferRef.current) return; // recording changed while MFA was running
       if (!result.ok) throw new Error(result.error);
 
       if (result.warning) setMfaWarning(result.warning);
@@ -4267,6 +4242,7 @@ export default function App() {
 
       updateQueue(q => q.filter(j => j.id !== next.id));
     } catch (err) {
+      if (buf !== audioBufferRef.current) return;
       const msg = err.message || String(err);
       updateQueue(q => q.map(j => j.id === next.id ? { ...j, status: 'error', error: msg } : j));
       setMfaError(msg);
@@ -4464,23 +4440,18 @@ export default function App() {
   // ── JSX ───────────────────────────────────────────────────────────────
   return (
     <>
-      {setupError && (
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 9999,
-          background: 'var(--bg)', display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'center', gap: 16,
-        }}>
-          <div style={{ fontSize: 36 }}>📂</div>
-          <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text)' }}>Setup required</div>
-          {setupError.split('\n').map((line, i) => (
-            <div key={i} style={{ fontSize: 13, color: 'var(--text-soft)', maxWidth: 480, textAlign: 'center' }}>{line}</div>
-          ))}
-          <div style={{
-            marginTop: 8, padding: '10px 18px', borderRadius: 8,
-            background: 'var(--bg-ui)', border: '1px solid var(--border-ui2)',
-            fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: 'var(--accent-soft)',
-          }}>
-            annotation_tool/code/frontend-reactjs/public/
+      {filePicker?.audioFiles.length === 0 && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ padding: 24, maxWidth: 400 }}>
+            <div style={{ fontWeight: 600 }}>Open a recording</div>
+            <p style={{ fontSize: 13, color: 'var(--text-soft)', lineHeight: 1.5 }}>
+              Choose a WAV or MP3, or place it in <code>frontend-reactjs/public/</code> and reload.
+              You can add a TextGrid later from the More menu.
+            </p>
+            <label className="btn btn-export">
+              Load Audio
+              <input type="file" accept={AUDIO_ACCEPT} onChange={handleAudioFile} style={{ display: 'none' }} />
+            </label>
           </div>
         </div>
       )}
@@ -4501,30 +4472,29 @@ export default function App() {
         />
       )}
 
-      {/* Confirms before "Load Wav"/drag-and-drop overwrites a same-named public/ file */}
-      {wavOverwriteConfirm && (
-        <WavOverwriteModal
-          filename={wavOverwriteConfirm.file.name}
-          onCancel={() => setWavOverwriteConfirm(null)}
+      {audioOverwrite && (
+        <AudioOverwriteModal
+          filename={audioOverwrite.name}
+          onCancel={() => setAudioOverwrite(null)}
           onConfirm={() => {
-            const f = wavOverwriteConfirm.file;
-            setWavOverwriteConfirm(null);
-            doLoadWavFile(f);
+            setAudioOverwrite(null);
+            openAudio(audioOverwrite, null, true);
           }}
         />
       )}
 
-      {/* File picker modal — shown when multiple wav/TextGrid files are in public/ */}
-      {filePicker && (
-        <FilePicker
-          wavs={filePicker.wavs}
-          tgs={filePicker.tgs}
-          onSelect={async (wav, tg) => {
-            setFilePicker(null);
-            await loadPublicPair(wav, tg);
-          }}
-        />
+      {filePicker?.audioFiles.length > 0 && (
+        <FilePicker audioFiles={filePicker.audioFiles} tgs={filePicker.tgs} onSelect={openAudio} />
       )}
+
+      {audioStatus && (
+        <div className="modal-backdrop" style={{ zIndex: 9600 }}>
+          <div className="modal-card" role="status" style={{ padding: '18px 24px', fontSize: 14 }}>
+            {audioStatus}
+          </div>
+        </div>
+      )}
+      {audioNotice && <Toast {...audioNotice} onDismiss={() => setAudioNotice(null)} />}
 
       {/* Memory warning banner for long audio */}
       {memoryWarning && (
@@ -4643,7 +4613,7 @@ export default function App() {
                   const sel = selectionRef.current;
                   startPlay(sel ? sel.t0 : playheadRef.current);
                 } else {
-                  alert('Place a .wav file in public/ and reload the page.');
+                  alert('Choose a WAV or MP3 with More → Load Audio.');
                 }
               }}
               title={playing ? 'Pause (Space)' : 'Play (Space)'}
@@ -4826,7 +4796,7 @@ export default function App() {
                   }}
                   onCloseTierManager={() => setShowTierManager(false)}
                   onLoadTextGrid={handleTGFile}
-                  onLoadWav={handleAudioFile}
+                  onLoadAudio={handleAudioFile}
                   onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
                 />
               )}

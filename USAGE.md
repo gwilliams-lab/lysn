@@ -5,32 +5,38 @@ How to run lysn and work efficiently while annotating.
 [← Back to README](README.md) · [Transcription →](TRANSCRIPTION.md) · [Advanced features →](ADVANCED.md)
 
 - [Running lysn](#running-lysn)
+- [Opening a recording](#opening-a-recording)
 - [Tips and Tricks for Annotating](#tips-and-tricks-for-annotating)
 - [Keyboard shortcuts — quick reference](#keyboard-shortcuts--quick-reference)
 
 ---
 
-Copy your audio and TextGrid into the frontend's `public/` folder:
-
-```
-frontend-reactjs/public/audio.wav
-frontend-reactjs/public/output_whisper.TextGrid
-```
-
 ## Running lysn
 
-To start lysn:
+After [setup](README.md#setup), run these commands from the repository root.
 
 ```bash
 cd frontend-reactjs
 npm run dev
 ```
 
-Open **http://localhost:5173** — the audio and TextGrid load automatically.
+Open **http://localhost:5173** in your browser.
 
-**Multiple files:** if `public/` contains more than one `.wav` or `.TextGrid`, a picker modal appears on startup letting you choose which pair to open.
+## Opening a recording
 
-You can also load files at any time without restarting: click **More ⋮** in the toolbar, then **Load TextGrid** or **Load Wav**, to swap in a new TextGrid or audio file. **Load Wav** works for a wav anywhere on disk, not just files already in `public/`. If the file you pick isn't already there, it's copied in automatically so the enhanced spectrogram works.
+The editor accepts **WAV (.wav)** and **MP3 (.mp3)** recordings. A TextGrid is optional. Open the original MP3 directly and lysn will [convert it to WAV automatically](ADVANCED.md#mp3-conversion-and-storage).
+
+To open files at startup, place the recording and any matching `.TextGrid` directly in `frontend-reactjs/public/`, then open or reload the page.
+
+| Files in `public/` | What happens at startup |
+|---|---|
+| One recording and up to one TextGrid | lysn opens the recording and any accompanying TextGrid automatically. |
+| Multiple recordings, or one recording and multiple TextGrids | Choose a recording and its TextGrid, or select **— none —** to start without annotations. Click **Open**. |
+| No recordings | Click **Load Audio** to choose a WAV or MP3 from your computer. |
+
+To switch recordings, save your edits first. Choose **More ⋮ → Load Audio**, then **More ⋮ → Load TextGrid** if you have annotations for the new recording. Opening another recording clears the current tiers and review bookmark.
+
+When you use **Load Audio** with the local dev server, lysn copies the original recording into `public/` so it appears next time. If a file with that name already exists, lysn asks before replacing it.
 
 <!-- <video src="https://github.com/user-attachments/assets/642f285d-c20b-4bd4-8114-e0bb2c3ec80d" controls width="100%"></video> -->
 

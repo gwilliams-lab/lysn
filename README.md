@@ -32,7 +32,7 @@ The code on the repository's main branch is under active development and may dif
 
 There are two main components in this repository:
   - **Automatic Audio Transcription** (`asr/`) — transcribe words and phonemes from audio to generate an initial TextGrid
-  - **View and Edit Annotation** (`frontend-reactjs/`) — review, correct, and export the annotations from an existing TextGrid
+  - **Annotation editor** (`frontend-reactjs/`) — [open a WAV or MP3 recording](USAGE.md#opening-a-recording) and create, review, or edit TextGrid annotations. The editor converts MP3s to WAV automatically and keeps the original MP3.
 
 The documentation is split across several files:
 
@@ -134,9 +134,11 @@ Windows isn't supported directly since `setup.sh` is a bash script — use WSL (
 
 ---
 
-### Note: run with `npm run dev` (not a static build)
+### Running the editor locally
 
-lysn is designed to run **locally in development mode** (`npm run dev`). A static production bundle (`npm run build` → `dist/`) will load and run, but will not enable you to: enhance the spectrogram and formants, save an edited textgrid to disk, load a `.wav` from outside `public/`, or perform in-browser MFA re-alignment. tldr; keep using `npm run dev` for the full experience. 
+Use **`npm run dev`** for the startup file picker, [MP3 conversion cache](ADVANCED.md#mp3-conversion-and-storage), enhanced spectrograms, formants, pitch, and saving TextGrids directly to `public/`. [In-browser MFA re-alignment](ADVANCED.md#in-browser-mfa-re-alignment) also needs the separate MFA server.
+
+In a static build (`npm run build`), you can still open a WAV or MP3 with **More ⋮ → Load Audio**, edit annotations, and download them with **Export**.
 
 
 <!-- <video src="https://www.youtube.com/embed/itkZ2tmGEx8" controls width="100%"></video>
@@ -172,10 +174,14 @@ lysn/
 │   └── run_parakeet.sh       — convenience script for Parakeet
 └── frontend-reactjs/         — lysn (React + Vite)
     ├── dsp_server.py         — Python DSP: linear-frequency STFT spectrogram, mel-warped display axis (librosa), run as a persistent worker + formants & pitch (parselmouth/Praat)
-    ├── vite.config.js        — Vite config + dev-server middleware (/api/public-files, /api/compute-dsp, /api/save-textgrid)
-    ├── public/               — place your .wav and .TextGrid here (also ipa_keys.json, the virtual IPA keyboard's key set)
+    ├── vite.config.js        — Vite middleware for file loading, uploads, WAV caching, DSP, and TextGrid saves
+    ├── public/               — original .wav or .mp3 recordings, optional .TextGrid files, and ipa_keys.json
+    ├── .audio-cache/         — generated WAVs for MP3 recordings (created on demand)
     └── src/
         ├── App.jsx           — main application: state, canvas drawing, interaction, TextGrid serializer
+        ├── audioFiles.js     — audio loading and MP3 conversion cache
+        ├── wav.js            — PCM WAV encoder shared by both audio workers
+        ├── wavWorker.js      — encodes decoded MP3 channels as WAV
         ├── parseTextGrid.js  — Praat TextGrid parser
         ├── dsp.js            — DSP helpers used on the main thread (mel spectrogram, LPC formants, colormaps)
         ├── specWorker.js     — Web Worker: base mel spectrogram computed once on load

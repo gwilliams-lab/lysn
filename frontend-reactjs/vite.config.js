@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react-swc';
 import fs from 'fs';
 import path from 'path';
 import { spawn, execFileSync } from 'child_process';
+import { randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 
 // Resolve the Python binary for the 'aligner' conda environment.
 // Resolution order:
@@ -26,6 +28,50 @@ console.log(`[vite] Using Python: ${PYTHON}`);
 
 const DSP_SCRIPT = path.resolve(__dirname, 'dsp_server.py');
 const DSP_TIMEOUT_MS = 60000;
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const AUDIO_CACHE = path.resolve(__dirname, '.audio-cache');
+const CACHED_WAV = /^v1-[a-f0-9]{64}\.wav$/;
+const AUDIO_FILE = /\.(wav|mp3)$/i;
+const TEXTGRID_FILE = /\.TextGrid$/i;
+
+// Use the same list for discovery and retrieval. Only regular files directly
+// inside public/ can be opened from the picker.
+function publicFiles() {
+  return fs.readdirSync(PUBLIC_DIR, { withFileTypes: true })
+    .filter(entry => entry.isFile() && (AUDIO_FILE.test(entry.name) || TEXTGRID_FILE.test(entry.name)))
+    .map(entry => entry.name);
+}
+
+// Only source files belong in the picker. A cache reference is an opaque ID,
+// never a client-supplied filesystem path.
+function resolveDspWav(wavFile) {
+  if (typeof wavFile !== 'string') return null;
+  if (wavFile.startsWith('cache/')) {
+    const id = wavFile.slice('cache/'.length);
+    return CACHED_WAV.test(id) ? path.join(AUDIO_CACHE, id) : null;
+  }
+  if (path.basename(wavFile) !== wavFile || !/\.wav$/i.test(wavFile)) return null;
+  return path.join(PUBLIC_DIR, wavFile);
+}
+
+// Stream large recordings to disk. Publish only complete uploads, even if
+// another tab opens the recording or the browser disconnects mid-conversion.
+async function storeAudio(req, res, destination, overwrite) {
+  const temp = path.join(AUDIO_CACHE, randomUUID() + '.part');
+  try {
+    await fs.promises.mkdir(AUDIO_CACHE, { recursive: true });
+    await pipeline(req, fs.createWriteStream(temp, { flags: 'wx' }));
+    if (overwrite) await fs.promises.rename(temp, destination);
+    else await fs.promises.link(temp, destination); // fails if a file appeared since the picker opened
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: true, saved: path.basename(destination) }));
+  } catch (err) {
+    res.statusCode = err.code === 'EEXIST' ? 409 : 500;
+    res.end('Could not store audio');
+  } finally {
+    await fs.promises.rm(temp, { force: true }).catch(console.error);
+  }
+}
 
 // ── Persistent dsp_server.py worker ─────────────────────────────────────────
 // A fresh subprocess per /api/compute-dsp request paid a real, repeated cost
@@ -93,9 +139,7 @@ function runDsp(req) {
   });
 }
 
-// Shared by /api/compute-dsp and /api/save-textgrid — both take a JSON body;
-// /api/upload-wav doesn't (raw wav bytes), so it keeps its own Buffer-chunk
-// accumulation instead of using this.
+// DSP and TextGrid requests use JSON. Audio uploads stream raw bytes instead.
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -112,13 +156,37 @@ function publicFilesPlugin() {
     name: 'public-files-api',
     configureServer(server) {
       server.middlewares.use('/api/public-files', (req, res) => {
-        const publicDir = path.resolve(__dirname, 'public');
         let files = [];
-        try { files = fs.readdirSync(publicDir); } catch (_) {}
-        const wavs = files.filter(f => /\.wav$/i.test(f));
-        const tgs  = files.filter(f => /\.TextGrid$/i.test(f));
+        try { files = publicFiles(); } catch (_) {}
+        const audioFiles = files.filter(f => AUDIO_FILE.test(f));
+        const tgs = files.filter(f => TEXTGRID_FILE.test(f));
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ wavs, tgs }));
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify({ audioFiles, tgs }));
+      });
+
+      // Vite decodes static paths with decodeURI, which leaves encoded commas
+      // and ampersands intact. Read the exact picker name from a query instead.
+      server.middlewares.use('/api/public-file', async (req, res) => {
+        if (req.method !== 'GET') {
+          res.statusCode = 405; res.end('Method Not Allowed'); return;
+        }
+        const name = new URL(req.url, 'http://localhost').searchParams.get('filename');
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+          if (!publicFiles().includes(name)) {
+            res.statusCode = 404; res.end('File not found'); return;
+          }
+          const file = await fs.promises.open(path.join(PUBLIC_DIR, name), 'r');
+          const type = TEXTGRID_FILE.test(name) ? 'text/plain; charset=utf-8'
+            : /\.mp3$/i.test(name) ? 'audio/mpeg' : 'audio/wav';
+          res.setHeader('Content-Type', type);
+          await pipeline(file.createReadStream(), res);
+        } catch (err) {
+          if (res.destroyed) return;
+          res.statusCode = err.code === 'ENOENT' ? 404 : 500;
+          res.end('Could not read file');
+        }
       });
 
       server.middlewares.use('/api/compute-dsp', async (req, res) => {
@@ -127,11 +195,10 @@ function publicFilesPlugin() {
         }
         try {
           const { wavFile, t0, t1, colormap = 'inferno', pw = 1400, ph = 400, kind = 'both' } = await readJsonBody(req);
-          const safe = path.basename(wavFile);
-          if (!/\.wav$/i.test(safe)) {
+          const wavPath = resolveDspWav(wavFile);
+          if (!wavPath) {
             res.statusCode = 400; res.end('Only .wav files allowed'); return;
           }
-          const wavPath = path.resolve(__dirname, 'public', safe);
           const result = await runDsp({ wavFile: wavPath, t0, t1, colormap, pw, ph, kind });
           delete result.id;
           res.setHeader('Content-Type', 'application/json');
@@ -142,36 +209,38 @@ function publicFilesPlugin() {
         }
       });
 
-      // Lets "Load Wav"/drag-and-drop load any wav from anywhere on disk and still get
-      // the enhanced Python spectrogram — dsp_server.py can only read a real file path,
-      // it has no way to see bytes the browser is holding in memory, so the frontend
-      // uploads the raw file here first (App.jsx's loadWavFile/doLoadWavFile), then
-      // treats it exactly like a public/-auto-loaded file. Body is the raw wav bytes,
-      // NOT JSON — collected as Buffer chunks (not a string) so binary data survives
-      // intact; the filename travels as a query param instead of a JSON field.
-      server.middlewares.use('/api/upload-wav', (req, res) => {
+      server.middlewares.use('/api/upload-audio', (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405; res.end('Method Not Allowed'); return;
         }
-        const filename = new URL(req.url, 'http://localhost').searchParams.get('filename') || '';
-        // Safety: only allow writing .wav files inside public/ (matches the existing
-        // path.basename() pattern used by /api/save-textgrid against path traversal).
-        const safe = path.basename(filename);
-        if (!/\.wav$/i.test(safe)) {
-          res.statusCode = 400; res.end('Only .wav files allowed'); return;
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const filename = params.get('filename') || '';
+        if (path.basename(filename) !== filename || !AUDIO_FILE.test(filename)) {
+          res.statusCode = 400; res.end('Only .wav and .mp3 files allowed'); return;
         }
-        const chunks = [];
-        req.on('data', chunk => chunks.push(chunk));
-        req.on('end', () => {
-          try {
-            const dest = path.resolve(__dirname, 'public', safe);
-            fs.writeFileSync(dest, Buffer.concat(chunks));
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: true, saved: safe }));
-          } catch (e) {
-            res.statusCode = 500; res.end(JSON.stringify({ ok: false, error: String(e) }));
-          }
-        });
+        return storeAudio(req, res, path.join(PUBLIC_DIR, filename), params.get('overwrite') === '1');
+      });
+
+      server.middlewares.use('/api/audio-cache', async (req, res) => {
+        const id = new URL(req.url, 'http://localhost').searchParams.get('id') || '';
+        if (!CACHED_WAV.test(id)) {
+          res.statusCode = 400; res.end('Invalid audio cache ID'); return;
+        }
+        const dest = path.join(AUDIO_CACHE, id);
+        if (req.method === 'POST') return storeAudio(req, res, dest, true);
+        if (req.method !== 'GET') {
+          res.statusCode = 405; res.end('Method Not Allowed'); return;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+          const file = await fs.promises.open(dest, 'r');
+          res.setHeader('Content-Type', 'audio/wav');
+          await pipeline(file.createReadStream(), res);
+        } catch (err) {
+          if (res.destroyed) return;
+          res.statusCode = err.code === 'ENOENT' ? 204 : 500;
+          res.end();
+        }
       });
 
       server.middlewares.use('/api/save-textgrid', async (req, res) => {
@@ -206,7 +275,7 @@ export default defineConfig({
   server: {
     port: 5173,
     watch: {
-      ignored: ['**/vite.config.js'],
+      ignored: ['**/vite.config.js', '**/.audio-cache/**'],
       usePolling: false,
       stabilityThreshold: 500,
     },

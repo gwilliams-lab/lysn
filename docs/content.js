@@ -137,8 +137,8 @@ window.LYSN = {
       {
         question: 'Do I need a transcript, or can I start with audio alone?',
         answers: [
-          'You can start with audio alone! Run the automatic alignment pipeline as specific on the <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md" target="_blank" rel="noopener">Transcription</a> page.',
-          'If you have a text transcript that you’ve already checked, you can use this to perform alignment without running the initial transcription step. <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md#using-a-reference-transcript" target="_blank" rel="noopener">See how to do this here</a>.',
+          'You can start with a WAV or MP3 recording and create annotations in the editor. Open an MP3 directly and lysn will convert it to WAV on your computer, keeping the original file intact.',
+          'To generate an initial TextGrid automatically, follow the <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md" target="_blank" rel="noopener">transcription guide</a>. If you already have a checked transcript, you can <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md#using-a-reference-transcript" target="_blank" rel="noopener">use it to correct the automatic transcript</a> before alignment.',
         ],
       },
       {
@@ -151,13 +151,13 @@ window.LYSN = {
       {
         question: 'Does the audio get uploaded to an external server?',
         answers: [
-          'No, the browser-based tools runs locally on your computer, so your audio is not uploaded to any external server.',
+          'No. When you run lysn locally, <code>Load Audio</code> copies the recording to the project’s <code>public/</code> folder on your computer. The editor stores converted WAVs separately so it can reuse them when you reopen an MP3.',
         ],
       },
       {
         question: 'Can I import existing TextGrids and continue editing them?',
         answers: [
-          'Yes, if you have an existing TextGrid that you have been editing, you can load it into the annotation tool via the <code>Load TextGrid</code> button and continue to work on it. Note, in order to use the browser-based tool you will need both an audio file as well as an existing TextGrid. Remember to save your TextGrid early and often to prevent losing your work.',
+          'Yes. Open the recording first, then choose <code>More ⋮ → Load TextGrid</code> to continue editing. You can also <a href="https://github.com/gwilliams-lab/lysn/blob/main/USAGE.md#opening-a-recording" target="_blank" rel="noopener">open both files together at startup</a>.',
         ],
       },
     ],

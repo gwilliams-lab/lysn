@@ -4,7 +4,9 @@ frontend-reactjs/node_modules/
 # Vite build output
 frontend-reactjs/dist/
 frontend-reactjs/.vite/
+frontend-reactjs/.audio-cache/
 frontend-reactjs/public/*.wav
+frontend-reactjs/public/*.[mM][pP]3
 frontend-reactjs/public/*.TextGrid
 frontend-reactjs/public/*.json
 

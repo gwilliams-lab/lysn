@@ -1,6 +1,6 @@
 # Annotation Tool — Developer Handoff
 
-A browser-based audio annotation viewer and editor for Praat TextGrid files. Built with React + Vite. Browser-side work runs on the main thread or in Web Workers; in development, Vite also manages a persistent Python DSP worker (`dsp_server.py`) for spectrograms/formants and exposes file-list/save middleware. In-browser re-alignment additionally uses the optional MFA Flask server (`mfa_server.py`) on port 5050.
+lysn is a React + Vite editor for WAV and MP3 recordings and Praat TextGrids. The browser converts MP3s to WAV. In development, Vite handles file storage and runs a persistent Python worker (`dsp_server.py`) for enhanced spectrograms, formants, and pitch. In-browser re-alignment uses the optional MFA Flask server (`mfa_server.py`) on port 5050.
 
 ---
 
@@ -20,13 +20,9 @@ npm run build      # production output → dist/
 
 To generate an initial TextGrid before opening the viewer, run `bash asr/run_whisper.sh /path/to/audio.wav` (or `run_parakeet.sh` on Linux/CUDA). See the root `TRANSCRIPTION.md` for the full ASR workflow.
 
-On startup the app scans `public/` via a Vite dev-server middleware (`/api/public-files`):
+On startup, the dev server lists WAV, MP3, and TextGrid files directly inside `public/`. With one recording and at most one TextGrid, the editor opens them automatically. With multiple choices it shows the [file picker](#file-picker-filepicker-component). With no recordings it offers **Load Audio**.
 
-- **Exactly one** `.wav` **+ zero or one** `.TextGrid` — auto-loaded immediately; the TextGrid is optional.
-- **Multiple** `.wav` **or** `.TextGrid` **files** — a `FilePicker` modal appears; the user selects which pair to open.
-- **No** `.wav` — a setup error screen is shown.
-
-Use the Load TextGrid / Load Wav buttons in the toolbar's More menu to load files at any time (drag-and-drop was removed — see [Drag-and-drop removed entirely](#drag-and-drop-removed-entirely-2026-08-25)).
+Use **More ⋮ → Load Audio** or **More ⋮ → Load TextGrid** to switch files. See [Audio loading and MP3 conversion](#audio-loading-and-mp3-conversion) for the shared loading path. Restart `npm run dev` after changing `vite.config.js` because the watcher ignores it.
 
 IPA key layout is read from `public/ipa_keys.json` — a JSON object mapping IPA symbol strings to example-word strings (with `**bold**` markup for the key sound). This file is checked into `public/` and ships with the repo, so the virtual keyboard works out of the box; edit it directly to change the key set.
 
@@ -39,7 +35,10 @@ IPA key layout is read from `public/ipa_keys.json` — a JSON object mapping IPA
 ```
 src/
   main.jsx            React entry point, mounts <App />
-  App.jsx             Everything — all state, all canvas drawing, all interaction
+  App.jsx             Editor state, canvas drawing, interactions, and file selection
+  audioFiles.js       Public file access, audio decoding, uploads, and MP3 cache lookup
+  wavWorker.js        Encodes decoded MP3 channels as a WAV off the main thread
+  wav.js              Shared 16-bit PCM WAV encoder for wavWorker and mfaWorker
   parseTextGrid.js    Praat TextGrid parser
   dsp.js              DSP helpers used on main thread (mel spec, LPC formants, colormaps)
   specWorker.js       Web Worker: base mel spectrogram on load → RGBA pixels (JS FFT)
@@ -48,14 +47,16 @@ src/
   shortcuts.js        ShortcutsPopover content (welcome text + shortcut tables) — edit here, not in App.jsx
   index.css           All styles (uses CSS custom properties — see :root block at top)
 
+vite.config.js        Dev server routes for public files, uploads, WAV caching, DSP, and saves
+.audio-cache/         Generated WAVs for MP3 sources, ignored by Git and the file picker
 dsp_server.py         Python DSP script: librosa linear-frequency STFT spectrogram (displayed on a
                       mel-warped axis) + parselmouth Praat formants
                       Run by the Vite middleware as a persistent `--serve` worker (also runnable
                       as a one-shot CLI for debugging); requires conda env "aligner"
 
 public/
-  *.wav               Audio files (one auto-loads; multiple open FilePicker)
-  *.TextGrid          Optional annotation files (one auto-loads; multiple open FilePicker)
+  *.wav, *.mp3        Original recordings
+  *.TextGrid          Optional annotations
   ipa_keys.json       IPA key map (checked into the repo); edit to change the virtual keyboard's key set
 ```
 
@@ -225,7 +226,7 @@ Use `commitTierItems` for every tier write operation — it's the single place a
 
 ### TextGrid parsing and serialisation
 
-`parseTextGrid(text)` returns `{ duration, tiers }`. `loadTextGrid` lowercases keys before lookup, so `"Words"` / `"words"` / `"WORDS"` all work. Any tier that isn't `words` or `phones` becomes a custom tier.
+`parseTextGrid(text)` returns `{ duration, tiers, progress }`. `loadTextGrid` uses the current audio buffer’s duration when available and falls back to the TextGrid header. Tier matching is case-insensitive. `words` supplies WRD, `phones`, `phonemes`, or `phone` supplies PHN, and other names become custom tiers.
 
 `serializeTextGrid(duration, wordItems, phoneItems, customTiers, praatCompat, wordsTierName, phonesTierName, progress)` fills gaps with empty intervals for valid Praat output. Used by both the ↓ Export button and the Ctrl/Cmd+S save-to-disk path. `wordsTierName`/`phonesTierName` (added 2026-08-25, default `'words'`/`'phones'`) are the literal tier names written into the file — see [Tier role picker](#tier-role-picker-2026-08-25) for why these aren't always the literal defaults.
 
@@ -639,18 +640,18 @@ Pasted `t0`/`t1` are clamped to `[0, DUR]` — pasting near the end of the file 
 
 ### Vite middleware (`vite.config.js`)
 
-Four dev-only endpoints are registered:
+The following endpoints are available during `npm run dev`.
 
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/public-files` | GET | Returns `{ audioFiles, tgs }` for regular files at the top level of `public/`. |
+| `/api/public-file?filename=…` | GET | Streams a listed WAV, MP3, or TextGrid by its exact filename. |
+| `/api/upload-audio?filename=…` | POST | Stores the original WAV or MP3 in `public/`. Replacing an existing file requires `overwrite=1`. |
+| `/api/audio-cache?id=…` | GET, POST | Reads or stores a converted WAV in `.audio-cache/`. GET returns 204 on a cache miss. |
+| `/api/compute-dsp` | POST | Resolves the WAV reference and requests a spectrogram, formants, or pitch from the persistent Python worker. |
+| `/api/save-textgrid` | POST | Writes the serialized TextGrid to `public/<filename>.TextGrid`. |
 
-| Endpoint             | Method | Purpose                                                                                                                |
-| -------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `/api/public-files`  | GET    | Lists `*.wav` and `*.TextGrid` files in `public/` for auto-load                                                        |
-| `/api/save-textgrid` | POST   | Writes serialized TextGrid to `public/<filename>.TextGrid`                                                             |
-| `/api/compute-dsp`   | POST   | Talks to a persistent `dsp_server.py --serve` worker for spectrogram (linear STFT, mel-warped display axis) + formants |
-| `/api/upload-wav`    | POST   | Writes raw wav bytes (`?filename=…`) into `public/` so non-public wavs get the enhanced spectrogram — see [Loading a wav from outside public/](#loading-a-wav-from-outside-public-2026-08-25) |
-
-
-
+The two audio upload routes stream raw bytes to a temporary file in `.audio-cache/` before publishing the completed file. See [Audio loading and MP3 conversion](#audio-loading-and-mp3-conversion).
 
 #### Python path resolution
 
@@ -757,7 +758,7 @@ One "reviewed up to here" time per file, so an annotator can close a file and pi
 - **Manual set: `setBookmarkHere()`** (`B` key). Sets the bookmark to `selectionRef.current.t1` (a plain-clicked tile or a dragged loop region, i.e. "reviewed through here"), else to `playheadRef.current`, clamped to the file length. It can move backward. Calls `pushUndo()` first, and is a no-op if the value wouldn't change (so it doesn't push an empty undo step or dirty the file).
 - **Jump: `jumpToBookmark()`** (`Shift+B`, or clicking the toolbar's `.progress-indicator` "Reviewed N%" button). Keeps the current view span, positions the bookmark 25% in from the left via `viewAroundTime()` (module scope, `BOOKMARK_VIEW_LEAD`), moves the playhead there, and clears `selectionRef` so Space plays from the bookmark.
 - **Undo.** `snapshotState`/`applySnapshot` carry `progress`. Every edit already calls `pushUndo()` before `commitTierItems`, so undoing an edit also undoes the auto-advance it caused, with no extra code.
-- **On load**, `loadTextGrid` restores the bookmark (clamped to the TextGrid's duration), sets the view around it plus the playhead, and shows a 2.5s `resumeToast` ("Resumed at …"). `loadPublicPair` calls `loadTextGrid` *before* `loadAudio`, and `loadAudio` resets the view for the new buffer, so `loadAudio` repeats the jump when `progressRef` is set. When replacing an already-loaded file, `loadAudio`'s per-file reset block clears `progress` along with `words`/`phones`.
+- **On load**, `openAudio` calls `loadAudio(buffer)` before loading the paired TextGrid. Switching recordings clears the previous bookmark. `loadTextGrid` clamps the saved position to the current duration, restores the view and playhead, and shows a 2.5s “Resumed at …” toast. The first DSP requests use that restored view.
 - **View-only mode**: `B`/`Shift+B` are no-ops, and the bookmark line (`drawOverlay`), minimap shading (`drawMinimap`), and toolbar readout are all hidden (each checks `editModeRef`/`editMode`). `toggleEditMode` already calls `redraw()`, so the canvas parts appear and disappear immediately. The jump on load still happens in view-only mode, since it only moves the view.
 - **Rendering.** `drawOverlay` draws a pink 1.5px line plus a small ribbon tab at the top, *before* the playhead (so the playhead paints on top) and before the playhead's own out-of-view early return. `drawMinimap` tints `[0, progress]` and draws an edge line. The color is `BOOKMARK_RGB` (`#ec4899`, module scope in `App.jsx`), fixed in both themes. It was amber at first, but that read too close to the mid (yellow) end of the confidence-score scale. Pink avoids the score scale, edited teal, default lavender, playhead blue, and the gold F0 line. The DOM readout (`.progress-indicator` in `index.css`, a literal copy of that color, so keep them in sync) uses a darker pink (`#be185d`) in light mode for contrast.
 
@@ -1139,7 +1140,7 @@ Dismissal follows the same pattern as the tier context menu: a `document`-level 
 
 ## Playback
 
-Web Audio API. `loadAudio` decodes using a temporary, immediately-closed `AudioContext` — the real context is created lazily inside `startPlay` (always called from a user gesture).
+In `audioFiles.js`, `prepareAudio` uses a temporary `AudioContext` for decoding and closes it in `finally`. The editor receives a WAV-derived `AudioBuffer` for either source format. `startPlay` creates the separate playback context on demand.
 
 ### Clock and timing
 
@@ -1473,37 +1474,33 @@ The toolbar now has one formatting context instead of three columns. On wide scr
 
 `.toolbar-divider` — a plain 1px `var(--border-ui2)` vertical rule, 28px tall, visually separating sub-clusters within the center and right groups.
 
-`MoreMenu` **component** (new) — an overflow dropdown anchored under the "More ⋮" button, absolutely positioned (`top: 100%; right: 0`) rather than at a click coordinate like the tier/spectrogram right-click menus, reusing `.ctx-menu`'s visual chrome. Holds five controls that used to be standalone toolbar buttons (or, for Load Wav, didn't exist yet):
+`MoreMenu` opens under the **More ⋮** button and uses the same `.ctx-menu` styling as the tier and spectrogram menus. It contains five controls.
 
 - **⟲ Loop selection** — now a checkbox row instead of a toggle button; the `L` keyboard shortcut and `loopMode`/`loopModeRef` state are unchanged, only the UI entry point moved. `L` always toggled `loopModeRef`/`loopMode` regardless of whether the menu was open — but with Loop's only visual indicator now living inside a menu that's closed by default, there was no way to *see* that the shortcut had worked without opening it (reported 2026-08-18 as "L only seems to work when More is clicked"). Fixed by mirroring `loopMode` onto the **More** button itself: `className={`btn${loopMode ? ' active' : ''}`}`, plus a `title` that reflects the state. Same pattern as the old standalone Loop button's `.active` class before it moved into this menu.
 - **+ Add tier** — opens `TierNamePopover` inline inside the menu item; that wrapper's own `onClick` calls `e.stopPropagation()` so clicking the popover's input/button doesn't bubble up to the row and immediately re-close the menu item.
 - **Load TextGrid** — same `handleTGFile` file input as before, just relocated.
-- **Load Wav** (new) — lets the user swap the loaded audio file without a page reload, via the same hidden-file-input pattern as Load TextGrid (`accept=".wav,audio/wav"`), wired to `handleAudioFile` → `loadWavFile()` (previously `loadAudio()` directly — see [Loading a wav from outside public/](#loading-a-wav-from-outside-public-2026-08-25) below for why that changed). `handleAudioFile` existed already but was dead code — nothing rendered it before this.
+- **Load Audio** — the file input uses `AUDIO_ACCEPT` from `audioFiles.js`. `handleAudioFile` passes a WAV or MP3 `File` to `openAudio`.
 - **Switch theme** — a single static row (icon + label no longer conditional on `theme`; the `theme` prop was dropped from `MoreMenu` since nothing else used it).
 
-**Icons (2026-08-17)**: Load TextGrid, Load Wav, and Switch theme each use a small inline SVG (folder outline, waveform/pulse outline, and crescent-moon outline respectively — `stroke="currentColor"`, `fill="none"`, matching the Export button's existing line-icon convention) instead of an emoji, each wrapped in a `<span style={{ marginRight: 8 }}>` so the label sits further from the icon than the plain-text `⟲`/`+` rows above them. This replaced the old emoji-based `📄 Load TextGrid` label and the theme-conditional `☀ Switch to light theme` / `🌙 Switch to dark theme` text.
-
-**Bug fix — stale** `publicWavFileRef` **on file swap.** `loadAudio`'s existing "replacing an existing file" reset block (the one that already clears `spectroRef`/`formantTrackRef`/`yZoomRef` on a new file) now also sets `publicWavFileRef.current = null`. Previously this ref was only ever *set* (by `loadPublicPair`, after `loadAudio` resolves) and never cleared, so loading a `public/` pair and then swapping in a different wav via drag-and-drop — or now, Load Wav — would leave `calcSpecForView`/`calcFormantForView` silently sending DSP requests against the old filename still on disk, per the [key invariant](#key-invariants-and-non-obvious-constraints) that this ref must be `null` for any non-`public/` source. `loadPublicPair` still re-sets it to the correct name immediately after `loadAudio` resolves, so the public/-auto-load path is unaffected. **Superseded 2026-08-25** — this reset is still correct and unchanged, but "any non-`public/` source" is no longer a dead end for the enhanced spectrogram; see the next section.
+**Icons** — Load TextGrid, Load Audio, and Switch theme use inline SVGs for the folder, waveform, and crescent moon respectively.
 
 **Undo/Redo** moved from the toolbar's right side into the center group, next to Play/Stop — and their glyphs changed from `↶`/`↷` to `↩`/`↪`, flipped vertically (`transform: scaleY(-1)` on `.btn-undo-redo`) so the hook curves upward per user request; font-size is now 21px (was 20px). See [Undo/Redo](#edit-interactions) below.
 
 **Icon removals** — the MFA button dropped its `⚙` prefix (now plain `"MFA"` / `"⟳ <word> <t0>–<t1>s"` while running); Scores dropped its `◎` prefix (now plain `"Scores"`); Export switched from a literal `↓` character to an inline SVG download-arrow icon. Scores and MFA no longer wrap their label in `<span className="btn-label">` at all, so **Export is now the only button the 1100px icon-collapse breakpoint affects** — the media query itself is unchanged, it just has one remaining subscriber instead of three.
 
-### Loading a wav from outside public/ (2026-08-25)
+### Audio loading and MP3 conversion
 
-Root cause was a real, reported bug: loading a wav via "Load Wav" set `publicWavFileRef.current = null` (correctly, per the invariant above) — the enhanced spectrogram, which requires a real file on disk that `dsp_server.py` can read, permanently stayed unavailable for that session, even for a file that visually looked identical to one already in `public/`. Browsers deliberately never expose a real filesystem path from a file picker to JS (only the file's bytes), so there was no way for the app to point the DSP server at an arbitrary path the user picked — the only fix is to get the bytes to the server.
+`openAudio(source, tgName, overwrite)` in `App.jsx` takes either a filename from `public/` or a browser `File`. It calls `prepareAudio` in `audioFiles.js` and waits for the recording and optional TextGrid to be read before replacing the session.
 
-- **New endpoint** `/api/upload-wav` (`vite.config.js`) — POST, raw wav bytes as the body (not JSON/base64 — collected as `Buffer` chunks via `req.on('data', chunk => chunks.push(chunk))` then `Buffer.concat`, so binary data survives intact; base64-wrapping a 55MB file would add real overhead for no reason). Filename travels as a query param (`?filename=...`) rather than a JSON field, sanitized via the same `path.basename()` pattern `/api/save-textgrid` already uses against path traversal, and rejects anything not ending in `.wav`.
-- `doLoadWavFile(file)` (`App.jsx`) — POSTs the file's raw bytes (`fetch(url, { method: 'POST', body: file })` — a `File` is a `Blob`, so this streams the actual bytes with no manual serialization) to `/api/upload-wav`, then follows `loadPublicPair`'s own tail exactly: `loadAudio(file)`, set `publicWavFileRef.current = file.name`, immediately fetch the enhanced spectrogram + overview chunk for the starting view. If the upload fails for **any** reason — a production build (this endpoint doesn't exist there at all), a network error, whatever — falls back to plain `loadAudio(file)`: today's non-public-file behavior, playback/waveform still work, the enhanced spectrogram just silently stays unavailable, exactly as before this feature existed.
-- `loadWavFile(file)` (`App.jsx`) — the actual entry point, wired to `handleAudioFile` ("Load Wav"). Checks `/api/public-files` (the same listing the startup scan already uses) for a name collision before uploading; if the file's name already exists in `public/`, shows `WavOverwriteModal` instead of uploading immediately.
-- `WavOverwriteModal` — mirrors `SaveConfirmModal`'s `.modal-backdrop`/`.modal-card` shell and Cancel/primary-action footer, but **deliberately has no "Don't ask me again" option** (explicit user decision — overwriting an audio file is less routine and more consequential than the TextGrid autosave case, so this always asks, every time, no persisted skip). "Cancel" aborts the load entirely (nothing happens, matching `SaveConfirmModal`'s own Cancel semantics) rather than falling back to a no-upload load — if you want to view a same-named file without touching `public/`, rename it first.
-- **No cleanup of previously-uploaded files.** Loading many different non-`public/` wavs across a session accumulates copies in `public/` — intentionally not addressed here, since automatically deleting files is a destructive action that deserves its own explicit decision, not a silent side effect of a loading-flow fix.
-
-
+- **Public files.** `fetchPublicFile` passes the exact filename as a query parameter to `/api/public-file`. Keep this path for both recordings and TextGrids. Vite’s static path handling can miss names containing encoded commas or ampersands and return HTML to the decoder.
+- **Local files.** `handleAudioFile` asks before discarding unsaved edits. `AudioOverwriteModal` separately confirms a filename collision in `public/`. After decoding succeeds, the dev server receives the original file via `/api/upload-audio`. Canceling the overwrite cancels the load.
+- **MP3 conversion.** In development with `crypto.subtle`, `prepareMp3` looks up `v1-<SHA-256 of source bytes>.wav` in `.audio-cache/`. A changed file gets a different key even if its name stays the same. On a miss or an unreadable entry, Web Audio decodes the MP3 and `wavWorker.js` encodes all channels as 16-bit PCM at the decoded sample rate. The browser decodes the resulting WAV for the editor and sends that same WAV to the cache. The cache persists across sessions and has no automatic eviction.
+- **Editor state.** `loadAudio(buffer)` installs the WAV buffer used for playback, waveform, timeline, base spectrogram, and MFA selections. `openAudio` then loads the paired TextGrid, sets `dspWavRef.current`, and fetches the enhanced spectrogram and overview for the initial view. On a recording change, discard responses from the previous recording, including pending MFA results.
+- **DSP fallback.** `resolveDspWav` maps a public WAV filename or `cache/<id>.wav` to a local path. If the WAV is unavailable on disk, playback and editing still work, but the Python spectrogram, formants, and pitch are unavailable. A static build supports manual file selection and in-memory MP3 conversion without the dev server routes.
 
 ### Drag-and-drop removed entirely (2026-08-25)
 
-The window-level `dragover`/`dragleave`/`drop` listeners, the `dropping` state, and the `.drop-overlay` "Drop audio or TextGrid file to load" overlay div/CSS have all been deleted — not fixed, removed. Investigating the wav-loading bug above surfaced that drag-and-drop had **never actually worked for** `.wav` **files in the first place**: `onDrop`'s only branch checked for `.textgrid`, with no `.wav` branch at all, despite `loadAudio` sitting unused in the effect's own dependency array (a leftover from a wav branch that was seemingly planned and never finished). Rather than build out a working wav-drop path on top of the new upload flow, the decision was to drop drag-and-drop entirely for now — "Load Wav" and "Load TextGrid" (both in the More menu) are the only file-loading entry points besides the `public/` auto-load and the `FilePicker` modal. Revisit if/when drag-and-drop is wanted back; nothing about the new `/api/upload-wav` upload path depends on drag-and-drop existing, so re-adding a `.wav` drop branch later would be a small, self-contained change (`loadWavFile(f)` already does everything needed).
+The editor has no file drop handlers. Use the startup picker or **More ⋮ → Load Audio / Load TextGrid**.
 
 **Stop button** (`■`) gained a `title="Stop"` tooltip — it was previously the only icon-only toolbar control without one.
 
@@ -1601,7 +1598,7 @@ This must stay in `index.html`, not move into a React effect — React can't run
 - `addHover` **takes a getter** `() => items[]`, not a snapshot — so it never goes stale without re-registration.
 - `commitTierItems(tierId, updated)` is the single place to write any tier update. Do not write refs/state manually for tier items outside of this helper.
 - **Tier name lookup is case-insensitive.** `loadTextGrid` lowercases all keys before lookup.
-- **AudioContext must only be created inside a user gesture handler.** Creating it during `useEffect` auto-load leaves it permanently `'suspended'`. The decode step uses a separate temporary context that is closed immediately after decode.
+- **Create the playback context on a user gesture.** The temporary decoding context in `prepareAudio` is separate so startup can decode files before playback.
 - `LabelEditorPopover` **must be a proper React component** (not an inline IIFE) so that `React.useRef` creates a stable ref across renders. An inline `{ current: null }` object literal is recreated every render and breaks IPA key insertion.
 - `IpaTooltip` **initialises at** `top: -9999, left: -9999`, not `0, 0`. Initialising at `0` causes a visible flash at the top-left corner before the layout effect measures and repositions.
 - `ipa_keys.json` **must have no trailing comma** after the last entry. The browser's `JSON.parse` is strict; a trailing comma produces an empty keyboard silently.
@@ -1619,7 +1616,7 @@ This must stay in `index.html`, not move into a React effect — React can't run
 - `selectedTilesRef` **is a** `Map<id, {id, tierId}>`, not a single object. `syncSelectionState()` and `clearSelection()` are the only two helpers that should touch both the ref and the state sets together.
 - **Group drag defers selection collapse to** `mouseup` via a `didDrag` boolean. On `mousedown` the group is kept intact so dragging works; if no movement occurred, `onUp` collapses to single selection.
 - `/api/save-textgrid` **and** `/api/compute-dsp` **only exist in dev.** The Vite middleware writes directly to `public/` and talks to the persistent `dsp_server.py --serve` process over newline-delimited JSON. Neither endpoint exists in production builds.
-- `calcSpecForView` **and** `calcFormantForView` **both require** `publicWavFileRef.current` **to be set.** This ref is populated whenever a wav ends up backed by a real file in `public/` — either auto-loaded from there directly, or uploaded there via `doLoadWavFile` (see [Loading a wav from outside public/](#loading-a-wav-from-outside-public-2026-08-25)) — and is `null` otherwise (a non-public wav whose upload failed, e.g. a production build). Both functions guard on it and return early if null. Enforced in `loadAudio`'s per-file reset block (see [Toolbar layout & overflow menu](#toolbar-layout--overflow-menu-2026-08-17-toolbar-cleanup)'s Load Wav bug-fix note) — until 2026-08-17 this ref was only ever set, never cleared, so it could go stale after swapping files outside `loadPublicPair`.
+- **`dspWavRef.current` must identify the WAV backing the current audio buffer.** `loadAudio` clears it on every load. The enhanced spectrogram, overview, and formant fetchers all return early when it is null. See [Audio loading and MP3 conversion](#audio-loading-and-mp3-conversion).
 - `compute_formants`**'s padded analysis window must stay quantized to the fixed** `FORMANT_CHUNK_SEC` **grid — never pad relative to the view's own** `t0`**/**`t1` **directly.** Praat centers its analysis frame grid across the whole buffer duration, not just its start time, so a window that floats with the current view produces a differently-phased (and therefore different-valued) frame grid on every recompute — this was a real, verified bug (formants visibly jumping after a small pan/zoom + regenerate) before the fix. See [Formant Tracking](#formant-tracking) for the full writeup.
 - **Do not name local variables** `pw`**/**`ph` **in the same scope as the destructured** `data.spec`**.** `const { png, pw, ph } = data.spec` will conflict with any outer `const pw`/`const ph` in the same block, causing a `ReferenceError: Cannot access uninitialized variable`. Use aliased destructuring: `const { png, pw: spw, ph: sph } = data.spec`.
 - **The** `spectroCacheRef` **local cache has no** `ph` **equality check.** The PNG's own bitmap dimensions always match the requested canvas dimensions, so the height always matches. The old JS worker path stored `ph` and checked it; that check has been removed.
@@ -1632,7 +1629,7 @@ This must stay in `index.html`, not move into a React effect — React can't run
 - **Tile selection works in non-edit mode.** `addTierEditInteraction`'s `onMouseDown` hit-tests on every click, not just in edit mode. In non-edit mode a tile hit selects the tile and sets the play region, then returns — drag/rename/delete are gated inside the edit-mode branch.
 - `spectroRef.current` **may be** `null` **for long audio even after load.** Do not gate spectrogram rendering on `if (sp)` — the blit logic must check `spectroCacheRef` and `baseSpecCacheRef` independently so enhanced spec renders correctly without a base spec.
 - **Review bookmark auto-advance must diff a single commit** (`furthestChangedEnd(prev, updated)` in `commitTierItems`), never derive the bookmark from all `edited` words. The latter would keep re-advancing it after the user moves it back with `B`. Async writers (MFA) must pass `{ advanceProgress: false }`.
-- `loadPublicPair(wavName, tgName)` **is the shared load path** for both auto-load and `FilePicker`. Do not duplicate the fetch + `loadAudio` + `loadTextGrid` sequence elsewhere.
+- **Use `openAudio` for all recording loads.** Startup, `FilePicker`, and manual file selection share the same WAV preparation and TextGrid restoration sequence.
 
 
 
@@ -1642,16 +1639,13 @@ This must stay in `index.html`, not move into a React effect — React can't run
 
 ## File Picker (`FilePicker` component)
 
-When `/api/public-files` returns more than one `.wav` or `.TextGrid`, the app renders `<FilePicker>` instead of auto-loading.
+With at least one recording, `FilePicker` appears when there are multiple recordings or multiple TextGrids. It lists original WAV and MP3 filenames together. The TextGrid dropdown includes a **— none —** option.
 
 ```jsx
-<FilePicker wavs={string[]} tgs={string[]} onSelect={(wav, tg) => void} />
+<FilePicker audioFiles={filePicker.audioFiles} tgs={filePicker.tgs} onSelect={openAudio} />
 ```
 
-- Two `<select>` dropdowns — one for wav, one for TextGrid (includes a "— none —" option).
-- On confirm calls `onSelect(wavName, tgName | null)` which calls `loadPublicPair`.
-- `loadPublicPair(wavName, tgName)` — `useCallback` that fetches both files from `public/`, calls `loadTextGrid` + `loadAudio`, and sets `publicWavFileRef`. This is also used by the single-file auto-load path.
-  - The `audioFileName` state (it used to show next to the app name in the toolbar logo, e.g. "GSA  audio" for a file named `audio.wav`) was deleted (2026-07-25 dead-code audit) — it had been set on every load but was no longer displayed anywhere since the toolbar span was removed.
+**Open** calls `onSelect(audioName, tgName || null)`. The picker stays open if the load fails. When there are no recordings, `App` renders a separate **Load Audio** prompt.
 
 ---
 

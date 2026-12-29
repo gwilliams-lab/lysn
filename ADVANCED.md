@@ -1,15 +1,26 @@
 # Advanced Features
 
-Advanced lysn features: spectrogram, formants & pitch, confidence scores, customizing the IPA keyboard, and in-browser MFA re-alignment.
+This guide covers audio analysis, MP3 storage, confidence scores, the IPA keyboard, and in-browser MFA re-alignment.
 
 [← Back to README](README.md) · [Transcription →](TRANSCRIPTION.md) · [Usage →](USAGE.md)
 
+- [MP3 conversion and storage](#mp3-conversion-and-storage)
 - [Spectrogram & formants](#spectrogram--formants)
 - [Confidence scores](#confidence-scores)
 - [Customizing the IPA keyboard](#customizing-the-ipa-keyboard)
 - [In-browser MFA re-alignment](#in-browser-mfa-re-alignment)
 
 ---
+
+## MP3 conversion and storage
+
+When you [open an MP3](USAGE.md#opening-a-recording), the editor converts it locally to a 16-bit PCM WAV. Playback, the waveform, annotation timing, spectrograms, pitch, formants, and MFA re-alignment all use that WAV. The original MP3 stays intact. You don't need a separate converter.
+
+With `npm run dev`, lysn stores converted WAVs in `frontend-reactjs/.audio-cache/`. Only the original recordings in `public/` appear in the picker. Reopening the same MP3 reuses its WAV. If you replace the MP3 with a different recording under the same name, lysn converts the new recording.
+
+To reclaim disk space, close the editor and delete the generated WAVs from `.audio-cache/`. This leaves your recordings and TextGrids in `public/` intact. The next time you open an MP3, lysn recreates its WAV if needed.
+
+If lysn can't store the WAV, you can still play the recording and edit annotations. Enhanced spectrograms, formants, and pitch require the local server to have a readable WAV. If you just updated lysn and the picker can't open a file, restart `npm run dev` and reload the page.
 
 ## Spectrogram & formants
 
