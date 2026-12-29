@@ -137,7 +137,7 @@ window.LYSN = {
       {
         question: 'Do I need a transcript, or can I start with audio alone?',
         answers: [
-          'You can start with audio alone! Run the automatic alignment pipeline as specific on the <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md" target="_blank" rel="noopener">Transcription</a> page.',
+          'You can start with audio alone. If the editor asks you to select files, choose <strong>— none —</strong> for the TextGrid. To generate annotations automatically, follow the <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md" target="_blank" rel="noopener">transcription guide</a>.',
           'If you have a text transcript that you’ve already checked, you can use this to perform alignment without running the initial transcription step. <a href="https://github.com/gwilliams-lab/lysn/blob/main/TRANSCRIPTION.md#using-a-reference-transcript" target="_blank" rel="noopener">See how to do this here</a>.',
         ],
       },
@@ -157,7 +157,7 @@ window.LYSN = {
       {
         question: 'Can I import existing TextGrids and continue editing them?',
         answers: [
-          'Yes, if you have an existing TextGrid that you have been editing, you can load it into the annotation tool via the <code>Load TextGrid</code> button and continue to work on it. Note, in order to use the browser-based tool you will need both an audio file as well as an existing TextGrid. Remember to save your TextGrid early and often to prevent losing your work.',
+          'Yes. Open the matching audio file and choose <strong>More ⋮ → Load TextGrid</strong> to continue editing. You can also put both files in <code>frontend-reactjs/public/</code> before starting lysn. If there are several audio files or TextGrids, lysn asks which to open.',
         ],
       },
     ],

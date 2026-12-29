@@ -136,7 +136,7 @@ Windows isn't supported directly since `setup.sh` is a bash script — use WSL (
 
 ### Note: run with `npm run dev` (not a static build)
 
-lysn is designed to run **locally in development mode** (`npm run dev`). A static production bundle (`npm run build` → `dist/`) will load and run, but will not enable you to: enhance the spectrogram and formants, save an edited textgrid to disk, load a `.wav` from outside `public/`, or perform in-browser MFA re-alignment. tldr; keep using `npm run dev` for the full experience. 
+Run **`npm run dev`** from `frontend-reactjs/` to enable the [startup file picker](USAGE.md#running-lysn), enhanced spectrogram and formants, and saving directly to `public/`. A static build skips the startup scan. You can still open local files through **More ⋮** and download edits through **Export**. [MFA re-alignment](ADVANCED.md#in-browser-mfa-re-alignment) also requires a separate alignment server.
 
 
 <!-- <video src="https://www.youtube.com/embed/itkZ2tmGEx8" controls width="100%"></video>
