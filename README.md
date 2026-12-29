@@ -22,6 +22,12 @@
   <a href="ADVANCED.md">Advanced</a> ·
 </p>
 
+## Stable release
+
+The code on the repository's main branch is under active development and may differ from the latest stable release. For the most stable version of lysn, use the latest [GitHub Release](https://github.com/gwilliams-lab/lysn/releases).
+
+---
+
 ## About
 
 There are two main components in this repository:

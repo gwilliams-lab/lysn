@@ -3888,8 +3888,9 @@ export default function App() {
       e.preventDefault();
       const items = itemsRef.current;
       const hit = hitTest(canvas, items, e.clientX, e.clientY);
-      if (!hit) return;
-      const { item } = hit;
+      const item = hit?.item ?? null;
+      const rect = canvas.getBoundingClientRect();
+      const cursorTime = Math.max(0, Math.min(durationRef.current, xT(e.clientX - rect.left, rect.width)));
 
       const existing = document.getElementById('tier-ctx-menu');
       if (existing) existing.remove();
@@ -3910,44 +3911,56 @@ export default function App() {
         menu.appendChild(el);
       };
 
-      menuItem('Rename…', () => {
-        const rect = canvas.getBoundingClientRect();
-        const x0 = tX(item.t0, rect.width) + rect.left;
-        const x1 = tX(item.t1, rect.width) + rect.left;
-        openLabelEditor({ id: item.id, tierId, tierType: getTierType(tierId), text: item.text, x: (x0 + x1) / 2, y: e.clientY, boxW: Math.max(80, x1 - x0) });
-      });
+      if (item) {
+        menuItem('Rename…', () => {
+          const x0 = tX(item.t0, rect.width) + rect.left;
+          const x1 = tX(item.t1, rect.width) + rect.left;
+          openLabelEditor({ id: item.id, tierId, tierType: getTierType(tierId), text: item.text, x: (x0 + x1) / 2, y: e.clientY, boxW: Math.max(80, x1 - x0) });
+        });
 
-      menuItem('Merge with next', () => {
-        const sorted = [...itemsRef.current].sort((a, b) => a.t0 - b.t0);
-        const idx = sorted.findIndex(it => it.id === item.id);
-        const next = sorted[idx + 1];
-        if (!next) return;
-        pushUndo();
-        const merged = { ...item, t1: next.t1, text: item.text + ' ' + next.text };
-        commitItems(assignRows(itemsRef.current.filter(it => it.id !== next.id).map(it => it.id === item.id ? merged : it)));
-        redraw();
-      });
-
-      if (isWord) {
-        menuItem('Validate word', () => {
+        menuItem('Merge with next', () => {
+          const sorted = [...itemsRef.current].sort((a, b) => a.t0 - b.t0);
+          const idx = sorted.findIndex(it => it.id === item.id);
+          const next = sorted[idx + 1];
+          if (!next) return;
           pushUndo();
-          const updated = itemsRef.current.map(it =>
-            it.id === item.id ? { ...it, edited: true, score: 2, originalText: it.originalText ?? it.text } : it
-          );
-          commitItems(updated);
+          const merged = { ...item, t1: next.t1, text: item.text + ' ' + next.text };
+          commitItems(assignRows(itemsRef.current.filter(it => it.id !== next.id).map(it => it.id === item.id ? merged : it)));
           redraw();
-        }, item.edited);
+        });
+
+        if (isWord) {
+          menuItem('Validate word', () => {
+            pushUndo();
+            const updated = itemsRef.current.map(it =>
+              it.id === item.id ? { ...it, edited: true, score: 2, originalText: it.originalText ?? it.text } : it
+            );
+            commitItems(updated);
+            redraw();
+          }, item.edited);
+        }
       }
 
-      const sep = document.createElement('div');
-      sep.className = 'ctx-menu__sep';
-      menu.appendChild(sep);
-
-      menuItem('Delete', () => {
+      const bookmarkTime = item ? item.t1 : cursorTime;
+      menuItem(item ? 'Mark reviewed through here' : 'Mark reviewed here', () => {
+        if (progressRef.current != null && Math.abs(progressRef.current - bookmarkTime) < 1e-6) return;
         pushUndo();
-        commitItems(assignRows(itemsRef.current.filter(it => it.id !== item.id)));
+        progressRef.current = bookmarkTime;
+        setProgress(bookmarkTime);
         redraw();
       });
+
+      if (item) {
+        const sep = document.createElement('div');
+        sep.className = 'ctx-menu__sep';
+        menu.appendChild(sep);
+
+        menuItem('Delete', () => {
+          pushUndo();
+          commitItems(assignRows(itemsRef.current.filter(it => it.id !== item.id)));
+          redraw();
+        });
+      }
 
       document.body.appendChild(menu);
       const dismiss = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('mousedown', dismiss); } };

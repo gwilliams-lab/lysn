@@ -104,7 +104,7 @@ There's no persistent hint bar while unlocked. Click the **lysn** logo in the to
 - **Drag a tile body** — drag the centre of a tile to shift it in time; snaps to nearby boundaries in other tiers
 - **Double-click a tile** — open the inline label editor; phoneme tiles show an IPA virtual keyboard
 - **Double-click empty space** — create a new annotation tile at that position
-- **Right-click a tile** — context menu: Rename / Merge with next / Delete (word tiles also get **Validate word**, which marks the word as manually confirmed — see [Confidence scores & edited words](#confidence-scores--edited-words)). **Validate word** is greyed out once the word is already edited or validated, since running it again would have no effect.
+- **Right-click in a tier row** — context menu sets the review bookmark to the end of the tile under the cursor, matching **B**; in empty space, it sets the bookmark to the cursor's time position. When the cursor is over a tile, the menu also offers Rename / Merge with next / Delete; word tiles also get **Validate word**, which marks the word as manually confirmed — see [Confidence scores & edited words](#confidence-scores--edited-words). **Validate word** is greyed out once the word is already edited or validated, since running it again would have no effect.
 - **`⌫` / Delete key** — delete the selected tile(s)
 
 **Multi-tile operations:**
